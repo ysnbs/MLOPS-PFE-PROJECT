@@ -1,0 +1,101 @@
+name: container
+
+# The API image: Dockerfile misconfigurations, vulnerable pinned dependencies and the base
+# image (API without a model). Images with a model are built locally by scripts/build_image.ps1.
+on:
+  push:
+    paths: &paths
+      - Dockerfile
+      - .dockerignore
+      - serving/**
+      - src/config.py
+      - src/paths.py
+      - src/utils.py
+      - src/contract.py
+      - contracts/**
+      - requirements/**
+      - .trivyignore.yaml
+      - .github/workflows/container.yml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+env:
+  TRIVY_VERSION: v0.76.2
+  TRIVY_IGNOREFILE: .trivyignore.yaml
+
+jobs:
+  scan-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dockerfile misconfigurations
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: config
+          scan-ref: Dockerfile
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - name: Vulnerable pinned dependencies (requirements/)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          # Trivy only parses files named requirements.txt unless told otherwise.
+          TRIVY_FILE_PATTERNS: pip:(serving|test)\.txt$
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          skip-setup-trivy: true
+          scan-type: fs
+          scan-ref: requirements/
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  base-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the base image (no model)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: base
+          tags: fireguard-api:base
+          load: true
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Image vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: fireguard-api:base
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Without a model the API is alive but not ready
+        run: |
+          docker run -d --name api --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges -p 8000:8000 fireguard-api:base
+          for _ in $(seq 60); do
+            curl -fs http://127.0.0.1:8000/health && break
+            sleep 2
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/health)" = 200
+          ready="$(curl -s -o ready.json -w '%{http_code}' http://127.0.0.1:8000/ready)"
+          cat ready.json
+          test "$ready" = 503
+      - name: Container logs
+        if: always()
+        run: docker logs api || true

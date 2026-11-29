@@ -1,0 +1,13 @@
+# Runtime dependencies of the FireGuard API image (Linux x86_64, CPU, Python 3.13).
+# Lock: scripts/lock_deps.ps1 -> requirements/serving.txt (hashes; installed with --require-hashes).
+# torch/torchvision: the CPU builds of the versions the model is trained with (see the model card).
+fastapi
+uvicorn
+python-multipart
+ultralytics==8.4.171
+torch==2.14.0+cpu
+torchvision==0.29.0+cpu
+opencv-python-headless
+pillow
+numpy
+pyyaml

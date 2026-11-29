@@ -1,0 +1,6 @@
+# Overrides for the serving lock (uv pip compile --override).
+# ultralytics requires the GUI build of OpenCV; the image uses opencv-python-headless
+# (same cv2 module, no X11/OpenGL system libraries needed).
+opencv-python ; sys_platform == "never"
+# NVML bindings: only used by ultralytics for GPU stats inside try/except; the API runs on CPU.
+nvidia-ml-py ; sys_platform == "never"

@@ -1,0 +1,11 @@
+# Allowlist: the build context is only what the Dockerfile COPYs (no venv, data, runs or git).
+*
+!requirements/serving.txt
+!src/__init__.py
+!src/config.py
+!src/paths.py
+!src/utils.py
+!src/contract.py
+!serving/*.py
+!contracts/model_contract.yaml
+!build/model/

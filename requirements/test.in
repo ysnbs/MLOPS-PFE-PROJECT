@@ -1,0 +1,10 @@
+# Unit tests on GitHub-hosted runners: no torch, ultralytics or MLflow.
+# Lock: scripts/lock_deps.ps1 -> requirements/test.txt (hashes; installed with --require-hashes).
+numpy
+pillow
+pyyaml
+pytest
+fastapi
+httpx2  # starlette.testclient (plain httpx is deprecated there)
+python-multipart
+pydantic
