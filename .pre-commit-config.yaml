@@ -1,0 +1,29 @@
+# Same checks as the Claude Code hook and CI. Install once: venv\Scripts\pre-commit.exe install
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: fix-byte-order-marker
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff
+        entry: venv/Scripts/ruff.exe check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: venv/Scripts/ruff.exe format
+        language: system
+        types: [python]
+      - id: vulture
+        name: vulture (unused code)
+        entry: venv/Scripts/vulture.exe
+        language: system
+        pass_filenames: false
+        types: [python]

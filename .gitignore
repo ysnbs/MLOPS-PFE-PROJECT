@@ -14,8 +14,11 @@ __pycache__/
 
 # Training/eval scratch output (the useful parts go to MLflow)
 /runs/
+/build/
+.ruff_cache/
 
-# Local agent tooling
+# Local agent tooling (the shared hook config is committed)
 /.agents/
-/.claude/
+/.claude/*
+!/.claude/settings.json
 skills-lock.json
