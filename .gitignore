@@ -23,3 +23,6 @@ __pycache__/
 /.claude/*
 !/.claude/settings.json
 skills-lock.json
+
+# Secrets never belong in Git
+*.key

@@ -1,8 +1,10 @@
 # Run the API image like production (read-only root fs, /tmp tmpfs, no capabilities) and
 # check readiness, a real fire prediction, the served model checksum and the upload limits.
-#   .\scripts\smoke_test_container.ps1 -Image fireguard-api:dev
+# With -ApiKey the container gets FIREGUARD_API_KEY and the X-API-Key header is checked too.
+#   .\scripts\smoke_test_container.ps1 -Image fireguard-api:dev [-ApiKey test-key-123]
 param(
     [Parameter(Mandatory = $true)][string]$Image,
+    [string]$ApiKey = "",
     [int]$Port = 8000,
     [int]$ReadyTimeoutSeconds = 120
 )
@@ -16,6 +18,8 @@ $name = "fireguard-smoke-$PID"
 $scratch = Join-Path ([IO.Path]::GetTempPath()) $name
 New-Item -ItemType Directory -Force -ErrorAction Stop $scratch | Out-Null
 $responseFile = Join-Path $scratch "response.json"
+# curl args for the protected routes (/metadata, /predict); empty when auth is off.
+$auth = if ($ApiKey) { @("-H", "X-API-Key: $ApiKey") } else { @() }
 
 # Returns @{ Status = <int>; Body = <string> } (curl.exe: PowerShell 5.1 has no multipart -Form).
 function Send-Request([string]$Path, [string[]]$CurlArgs = @()) {
@@ -34,8 +38,14 @@ function Assert-Status($Response, [int]$Expected, [string]$What) {
 
 Push-Location $root  # python -c below imports src/
 try {
+    # The key goes in by name (-e VAR, value from this process) so it is not on the command line.
+    $keyEnv = @()
+    if ($ApiKey) {
+        $env:FIREGUARD_API_KEY = $ApiKey
+        $keyEnv = @("-e", "FIREGUARD_API_KEY")
+    }
     docker run -d --name $name --read-only --tmpfs /tmp --cap-drop ALL `
-        --security-opt no-new-privileges -p "${Port}:8000" $Image | Out-Null
+        --security-opt no-new-privileges @keyEnv -p "${Port}:8000" $Image | Out-Null
     if ($LASTEXITCODE) { throw "docker run failed" }
 
     # The model loads before the server listens, so the first answer of /ready is final.
@@ -47,9 +57,13 @@ try {
     Assert-Status $ready 200 "GET /ready"
     Assert-Status (Send-Request "/health") 200 "GET /health"
 
-    $metadata = Send-Request "/metadata"
+    $metadata = Send-Request "/metadata" $auth
     Assert-Status $metadata 200 "GET /metadata"
-    $served = ($metadata.Body | ConvertFrom-Json).sha256
+    $metadataBody = $metadata.Body | ConvertFrom-Json
+    if ($metadataBody.auth_required -ne [bool]$ApiKey) {
+        throw "/metadata auth_required=$($metadataBody.auth_required), expected $([bool]$ApiKey)"
+    }
+    $served = $metadataBody.sha256
     $built = (Get-Content -Raw -ErrorAction Stop (Join-Path $root "build\model\release.json") | ConvertFrom-Json).sha256
     if ($served -ne $built) { throw "served sha256 $served != build/model/release.json $built" }
     Write-Host "ok   /metadata sha256 matches build/model/release.json ($served)"
@@ -63,10 +77,15 @@ fire = next(i for i, n in config['data']['class_names'].items() if n == 'fire')
 print(labelled_images(config['data']['dir'], 'test', 1, class_id=fire)[0])
 "@
     if ($LASTEXITCODE) { throw "could not pick a fire test image" }
+    if ($ApiKey) {
+        Assert-Status (Send-Request "/predict" @("-F", "file=@$fireImage")) 401 "POST /predict without X-API-Key"
+        Assert-Status (Send-Request "/predict" @("-H", "X-API-Key: wrong-$ApiKey", "-F", "file=@$fireImage")) 401 "POST /predict wrong X-API-Key"
+        Assert-Status (Send-Request "/metadata") 401 "GET /metadata without X-API-Key"
+    }
     $times = @()
     foreach ($i in 1..5) {
         $start = Get-Date
-        $prediction = Send-Request "/predict" @("-F", "file=@$fireImage")
+        $prediction = Send-Request "/predict" ($auth + @("-F", "file=@$fireImage"))
         $times += ((Get-Date) - $start).TotalMilliseconds
         Assert-Status $prediction 200 "POST /predict $(Split-Path -Leaf $fireImage) (#$i)"
     }
@@ -82,12 +101,13 @@ print(labelled_images(config['data']['dir'], 'test', 1, class_id=fire)[0])
     $bytes = New-Object byte[] (11MB)
     (New-Object System.Random).NextBytes($bytes)
     [IO.File]::WriteAllBytes($big, $bytes)
-    Assert-Status (Send-Request "/predict" @("-F", "file=@$big")) 413 "POST /predict 11 MB"
+    Assert-Status (Send-Request "/predict" ($auth + @("-F", "file=@$big"))) 413 "POST /predict 11 MB"
 
     $text = Join-Path $scratch "notes.txt"
     Set-Content -Path $text -Value "not an image" -Encoding ascii
-    Assert-Status (Send-Request "/predict" @("-F", "file=@$text")) 415 "POST /predict .txt"
-    Write-Host "Smoke test passed: $Image"
+    Assert-Status (Send-Request "/predict" ($auth + @("-F", "file=@$text"))) 415 "POST /predict .txt"
+    $mode = if ($ApiKey) { "API key required" } else { "no auth" }
+    Write-Host "Smoke test passed: $Image ($mode)"
 }
 catch {
     Write-Host "Smoke test FAILED: $_"
@@ -96,6 +116,7 @@ catch {
 }
 finally {
     docker rm -f $name | Out-Null
+    if ($ApiKey) { Remove-Item Env:FIREGUARD_API_KEY -ErrorAction SilentlyContinue }
     Pop-Location
     Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
 }

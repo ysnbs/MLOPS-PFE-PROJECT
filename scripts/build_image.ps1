@@ -2,7 +2,8 @@
 #   .\scripts\build_image.ps1 -Ref champion|candidate|<version>|local
 # Tags: fireguard-api:v<version> (immutable: refuses to rebuild an existing tag) or
 # fireguard-api:dev for -Ref local. Any failure removes the new tag and exits 1.
-param([Parameter(Mandatory = $true)][string]$Ref)
+# -ApiKey (optional): also smoke-test with API-key auth enabled.
+param([Parameter(Mandatory = $true)][string]$Ref, [string]$ApiKey = "")
 # Not "Stop": PowerShell 5.1 would turn native stderr (docker/trivy progress) into errors when
 # output is redirected. Every native call checks $LASTEXITCODE; cmdlets use -ErrorAction Stop.
 $ErrorActionPreference = "Continue"
@@ -37,7 +38,7 @@ try {
         "--exit-code", "1", "--ignorefile", ".trivyignore.yaml", $image)
     Invoke-Trivy @("config", "--severity", "HIGH,CRITICAL", "--exit-code", "1", "Dockerfile")
 
-    & (Join-Path $PSScriptRoot "smoke_test_container.ps1") -Image $image
+    & (Join-Path $PSScriptRoot "smoke_test_container.ps1") -Image $image -ApiKey $ApiKey
     if ($LASTEXITCODE) { throw "smoke test failed" }
     Write-Host "Built, scanned and smoke-tested $image"
 }

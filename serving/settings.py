@@ -1,12 +1,28 @@
 """Runtime settings of the API, read from FIREGUARD_* environment variables."""
 
 import os
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from src.paths import CONTRACT
 
 MIB = 1 << 20
+
+
+def read_api_key(env: Mapping[str, str]) -> str | None:
+    """The API key: FIREGUARD_API_KEY_FILE (mounted secret) wins over FIREGUARD_API_KEY.
+
+    None (auth disabled) only when neither is set or the variable is empty; a key file that
+    is set but missing or empty raises, so a broken secret mount never disables auth.
+    """
+    key_file = env.get("FIREGUARD_API_KEY_FILE")
+    if key_file:
+        key = Path(key_file).read_text(encoding="utf-8").strip()
+        if not key:
+            raise ValueError(f"FIREGUARD_API_KEY_FILE {key_file} is empty")
+        return key
+    return env.get("FIREGUARD_API_KEY") or None
 
 
 @dataclass(frozen=True)
@@ -16,6 +32,7 @@ class Settings:
     max_upload_bytes: int = 10 * MIB
     max_pixels: int = 40_000_000
     torch_threads: int = 2
+    api_key: str | None = field(default=None, repr=False)  # None: auth disabled; never logged
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -27,4 +44,5 @@ class Settings:
             max_upload_bytes=int(env.get("FIREGUARD_MAX_UPLOAD_BYTES", default.max_upload_bytes)),
             max_pixels=int(env.get("FIREGUARD_MAX_PIXELS", default.max_pixels)),
             torch_threads=int(env.get("FIREGUARD_TORCH_THREADS", default.torch_threads)),
+            api_key=read_api_key(env),
         )

@@ -32,6 +32,9 @@ class Metadata(BaseModel):
     imgsz: int
     confidence_threshold: float
     versions: dict[str, str] = Field(description="Library versions the model was trained with")
+    auth_required: bool = Field(
+        default=False, description="/predict and /metadata need the X-API-Key header"
+    )
 
 
 class Ready(BaseModel):
