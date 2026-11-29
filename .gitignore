@@ -9,6 +9,7 @@ __pycache__/
 /data/fireguard
 /models/base/yolo11s.pt
 /models/candidate
+/reports/plots/
 /weights/
 *.pt
 

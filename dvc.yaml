@@ -1,11 +1,19 @@
 # FireGuard training pipeline. `dvc repro` runs only the stages whose
 # dependencies (code, data, params) changed; dvc.lock records the exact
 # hashes of every input and output, which is what makes runs reproducible.
+#
+# Each stage lists every src/*.py it imports, directly or transitively
+# (guarded by tests/test_dvc_deps.py). main.py is only a command dispatcher
+# and is intentionally NOT a dependency: editing a CLI help string must not
+# invalidate an 11-hour training run.
 stages:
   validate_data:
     cmd: python main.py validate-data
     deps:
-      - main.py
+      - src/config.py
+      - src/paths.py
+      - src/utils.py
+      - src/dataset.py
       - src/data_checks.py
       - data/fireguard
       - contracts/test_set_manifest.json
@@ -20,6 +28,10 @@ stages:
   train:
     cmd: python main.py train
     deps:
+      - src/config.py
+      - src/paths.py
+      - src/utils.py
+      - src/tracking.py
       - src/train.py
       - data/fireguard
       - data/fireguard.yaml
@@ -29,8 +41,11 @@ stages:
       - config/config.yaml:
           - model
           - training
+          - data.yaml
+          - data.class_names
     outs:
       - models/candidate
+      - reports/plots/train
     metrics:
       - reports/train.json:
           cache: false
@@ -38,6 +53,11 @@ stages:
   evaluate:
     cmd: python main.py evaluate
     deps:
+      - src/config.py
+      - src/paths.py
+      - src/utils.py
+      - src/tracking.py
+      - src/dataset.py
       - src/evaluate.py
       - models/candidate
       - data/fireguard
@@ -45,6 +65,14 @@ stages:
     params:
       - config/config.yaml:
           - evaluation
+          - model.device
+          - model.workers
+          - data.dir
+          - data.yaml
+          - data.class_names
+          - training.imgsz
+    outs:
+      - reports/plots/eval
     metrics:
       - reports/eval.json:
           cache: false
@@ -57,15 +85,26 @@ stages:
     # gate re-runs every time instead of trusting a cached verdict.
     always_changed: true
     deps:
-      - src/gates.py
+      - src/config.py
+      - src/paths.py
+      - src/utils.py
+      - src/tracking.py
+      - src/dataset.py
+      - src/data_checks.py
+      - src/evaluate.py
       - src/contract.py
+      - src/gates.py
       - contracts/model_contract.yaml
       - models/candidate
       - reports/eval.json
       - reports/latency.json
+      - data/fireguard
     params:
       - config/config.yaml:
           - gates
+          - evaluation.split
+          - data.dir
+          - mlflow
     metrics:
       - reports/gate.json:
           cache: false

@@ -5,7 +5,6 @@ from typing import Any
 
 import yaml
 
-
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = ROOT_DIR / "config" / "config.yaml"
 

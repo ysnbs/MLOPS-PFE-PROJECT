@@ -1,29 +1,25 @@
 name: ml-pipeline
 
-# Runs the DVC pipeline (validate data -> train -> evaluate -> gate) on the
-# self-hosted GPU runner. Never triggered by pull requests: a PR from a fork
-# would otherwise execute arbitrary code on the runner machine.
+# Self-hosted GPU runner. Two flows:
+#   push to `yassine`  -> validate data, train, evaluate, quality gate; commit dvc.lock +
+#                         reports back to the branch; post the report on the open PR to
+#                         main; set the `quality-gate` status (required to merge).
+#   push to `main`     -> (after a reviewed merge) re-check the gate against the current
+#                         champion and register the model in MLflow (@candidate).
+# Never triggered by pull_request: a PR from a fork would run code on this machine.
 on:
   push:
-    branches: [main]
-    paths:
-      - "data/*.dvc"
-      - "data/fireguard.yaml"
-      - "models/base/*.dvc"
-      - "config/**"
-      - "contracts/**"
-      - "src/**"
-      - "main.py"
-      - "dvc.yaml"
-      - "requirements.lock"
+    branches: [yassine, main]
   workflow_dispatch:
 
 concurrency:
-  group: ml-pipeline
+  group: ml-pipeline-${{ github.ref_name }}
   cancel-in-progress: false
 
 permissions:
-  contents: write   # to commit dvc.lock and reports back to main
+  contents: write        # commit dvc.lock/reports, publish plots to the ml-reports branch
+  pull-requests: write   # PR report comment
+  statuses: write        # quality-gate commit status
 
 jobs:
   pipeline:
@@ -33,11 +29,15 @@ jobs:
       MLOPS_HOME: C:\mlops
       MLFLOW_TRACKING_URI: http://127.0.0.1:5000
       PYTHONUTF8: "1"
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     defaults:
       run:
         shell: powershell
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # `dvc metrics diff origin/main` needs main's history
 
       - name: Python environment (persistent venv in MLOPS_HOME)
         run: |
@@ -52,32 +52,78 @@ jobs:
         run: python -m pytest -q
 
       - name: Pull data and models
-        run: dvc pull
+        run: dvc pull --allow-missing
 
-      - name: Run pipeline (fails if the quality gate rejects the model)
-        run: dvc repro
+      # ---------------- feature branch: train + gate + report ----------------
+      - name: Forget the previous verdict
+        if: github.ref_name == 'yassine'
+        run: Remove-Item reports/gate.json, reports/pr_report.md -ErrorAction SilentlyContinue
 
-      - name: Register model in MLflow
-        run: python main.py register
+      - name: Run pipeline (validate, train, evaluate, gate)
+        id: repro
+        if: github.ref_name == 'yassine'
+        continue-on-error: true
+        run: |
+          dvc repro
+          exit $LASTEXITCODE
 
       - name: Push DVC outputs
+        if: github.ref_name == 'yassine'
         run: dvc push
 
-      - name: Commit dvc.lock and reports
+      - name: Render the report (metrics, gate, plots)
+        if: github.ref_name == 'yassine'
+        run: python -m src.pr_report render --outcome ${{ steps.repro.outcome }} --sha ${{ github.sha }} --run-url $env:RUN_URL
+
+      - name: Commit dvc.lock and reports back to the branch
+        id: results
+        if: github.ref_name == 'yassine'
         run: |
+          $remote = (git ls-remote origin refs/heads/yassine).Split()[0]
+          if ($remote -ne "${{ github.sha }}") { "Branch moved on; a newer run will report."; exit 0 }
           git config user.name "fireguard-ci"
           git config user.email "fireguard-ci@users.noreply.github.com"
           git add dvc.lock reports
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) { "Nothing to commit"; exit 0 }
           git commit -m "ci: pipeline results for ${{ github.sha }} [skip ci]"
-          git push origin HEAD:main
+          git push origin HEAD:yassine
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "sha=$(git rev-parse HEAD)" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+
+      - name: Set the quality-gate status
+        if: github.ref_name == 'yassine'
+        run: |
+          $state = if ("${{ steps.repro.outcome }}" -eq "success") { "success" } else { "failure" }
+          $shas = @("--sha", "${{ github.sha }}")
+          if ("${{ steps.results.outputs.sha }}") { $shas += @("--sha", "${{ steps.results.outputs.sha }}") }
+          python -m src.pr_report status @shas --state $state --run-url $env:RUN_URL
+
+      - name: Comment on the pull request
+        if: github.ref_name == 'yassine'
+        run: python -m src.pr_report comment --branch yassine
+
+      - name: Fail the job if the model was rejected
+        if: github.ref_name == 'yassine' && steps.repro.outcome != 'success'
+        run: |
+          "Quality gate failed or the pipeline errored; see the PR report."
+          exit 1
+
+      # ---------------- main (after merge): gate again, then register ----------------
+      - name: Re-check the gate against the current champion
+        if: github.ref_name == 'main'
+        run: |
+          dvc repro
           exit $LASTEXITCODE
+
+      - name: Register model in MLflow (@candidate)
+        if: github.ref_name == 'main'
+        run: python main.py register
 
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: reports
+          name: reports-${{ github.ref_name }}-${{ github.run_number }}
           path: reports/
           if-no-files-found: ignore

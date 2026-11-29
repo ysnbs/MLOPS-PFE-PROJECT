@@ -6,10 +6,6 @@ dataset:
   kaggle_id: "sayedgamal99/smoke-fire-detection-yolo"
   use_original_split: true
   seed: 42
-  image_extensions:
-    - ".jpg"
-    - ".jpeg"
-    - ".png"
 
 data:
   dir: "data/fireguard"            # DVC-tracked dataset (images/ + labels/)
@@ -40,6 +36,8 @@ training:
   patience: 15
   seed: 42
   deterministic: true
+  # Ultralytics keeps the FIRST N files; the dataset is stored in class-ordered blocks,
+  # so never use this for subsets (see tuning).
   fraction: 1.0
   optimizer: "AdamW"
   lr0: 0.002
@@ -57,8 +55,7 @@ evaluation:
   confidence: 0.25        # operating threshold used by the API to raise alerts
   iou: 0.7
   latency:
-    device: "cpu"         # the serving pods run on CPU
-    imgsz: 640
+    device: "cpu"         # the API serves on CPU (imgsz: training.imgsz)
     warmup: 10
     runs: 100
 
@@ -79,6 +76,5 @@ mlflow:
   champion_alias: "champion"
   candidate_alias: "candidate"
 
-inference:
-  confidence: 0.25
+inference:              # confidence: evaluation.confidence
   output_dir: "runs/inference"

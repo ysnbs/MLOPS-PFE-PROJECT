@@ -9,45 +9,119 @@ explicit, reviewable commit instead of a silent side effect of a data update.
 import hashlib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from .config import resolve_path
-from .utils import read_json, sha256_file, write_json
+from .dataset import SPLITS, label_path, list_images, parse_label_line
+from .paths import DATA_VALIDATION_REPORT
+from .utils import int_keys, read_json, sha256_file, write_json
 
-SPLITS = ("train", "val", "test")
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+MAX_WORKERS = 8
+
+
+def _box_problems(
+    box: tuple[int, float, float, float, float], num_classes: int | None = None
+) -> list[str]:
+    class_id, x, y, w, h = box
+    problems = []
+    if num_classes is not None and not 0 <= class_id < num_classes:
+        problems.append(f"class {class_id} out of range")
+    if not all(0.0 <= value <= 1.0 for value in (x, y, w, h)):
+        problems.append("coordinates outside [0, 1]")
+    if w <= 0 or h <= 0:
+        problems.append("empty box")
+    return problems
 
 
 def check_label_lines(text: str, num_classes: int) -> tuple[Counter, list[str]]:
-    """Return per-class instance counts and a list of problems for one label file."""
+    """Per-class counts of the valid boxes and a list of problems for one label file."""
     counts: Counter = Counter()
     problems = []
     for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
-        values = line.split()
-        if len(values) != 5:
-            problems.append(f"line {number}: expected 5 values, got {len(values)}")
-            continue
         try:
-            class_id = int(values[0])
-            x, y, w, h = (float(value) for value in values[1:])
-        except ValueError:
-            problems.append(f"line {number}: non-numeric value")
+            box = parse_label_line(line)
+        except ValueError as error:
+            problems.append(f"line {number}: {error}")
             continue
-        if not 0 <= class_id < num_classes:
-            problems.append(f"line {number}: class {class_id} out of range")
-        if not all(0.0 <= value <= 1.0 for value in (x, y, w, h)):
-            problems.append(f"line {number}: coordinates outside [0, 1]")
-        if w <= 0 or h <= 0:
-            problems.append(f"line {number}: empty box")
-        counts[class_id] += 1
+        line_problems = _box_problems(box, num_classes)
+        problems += [f"line {number}: {problem}" for problem in line_problems]
+        if not line_problems:
+            counts[box[0]] += 1
     return counts, problems
 
 
-def _images(split_dir: Path) -> list[Path]:
-    return sorted(p for p in split_dir.iterdir() if p.suffix.lower() in IMAGE_EXTENSIONS)
+def labelled_images(
+    data_dir: str | Path, split: str, n: int, class_id: int | None = None
+) -> list[Path]:
+    """The first `n` images of `split` with at least one valid box (of `class_id`, if given)."""
+    root = resolve_path(data_dir)
+    found = []
+    for image in list_images(root / "images" / split):
+        label = label_path(root, split, image)
+        if not label.exists():
+            continue
+        for line in label.read_text(encoding="utf-8").splitlines():
+            try:
+                box = parse_label_line(line)
+            except ValueError:
+                continue
+            if not _box_problems(box) and class_id in (None, box[0]):
+                found.append(image)
+                break
+        if len(found) == n:
+            break
+    return found
+
+
+@dataclass(frozen=True)
+class _ImageCheck:
+    name: str
+    image_sha256: str
+    label_sha256: str | None  # None: no label file
+    readable: bool
+    counts: Counter
+    problems: list[str]
+
+
+def _check_image(image: Path, root: Path, split: str, num_classes: int) -> _ImageCheck:
+    from PIL import Image
+
+    try:
+        with Image.open(image) as handle:
+            handle.verify()
+        readable = True
+    except Exception:
+        readable = False
+    label = label_path(root, split, image)
+    if not label.exists():
+        return _ImageCheck(image.name, sha256_file(image), None, readable, Counter(), [])
+    content = label.read_bytes()
+    counts, problems = check_label_lines(content.decode("utf-8"), num_classes)
+    return _ImageCheck(
+        image.name,
+        sha256_file(image),
+        hashlib.sha256(content).hexdigest(),
+        readable,
+        counts,
+        [f"{split}/{label.name} {problem}" for problem in problems],
+    )
+
+
+def _manifest(split: str, files: dict[str, dict[str, str | None]]) -> dict[str, Any]:
+    digest = hashlib.sha256()
+    for name in sorted(files):
+        digest.update(f"{name}:{files[name]['image']}:{files[name]['label']}\n".encode())
+    return {"split": split, "count": len(files), "sha256": digest.hexdigest(), "files": files}
+
+
+def _manifest_from_checks(split: str, checks: list[_ImageCheck]) -> dict[str, Any]:
+    files = {c.name: {"image": c.image_sha256, "label": c.label_sha256} for c in checks}
+    return _manifest(split, files)
 
 
 def build_manifest(dataset_dir: str | Path, split: str = "test") -> dict[str, Any]:
@@ -55,21 +129,23 @@ def build_manifest(dataset_dir: str | Path, split: str = "test") -> dict[str, An
     root = resolve_path(dataset_dir)
 
     def fingerprint(image: Path) -> tuple[str, dict[str, str | None]]:
-        label = root / "labels" / split / f"{image.stem}.txt"
+        label = label_path(root, split, image)
         return image.name, {
             "image": sha256_file(image),
             "label": sha256_file(label) if label.exists() else None,
-        }    
+        }
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        files = dict(pool.map(fingerprint, _images(root / "images" / split)))
-    digest = hashlib.sha256()
-    for name in sorted(files):
-        digest.update(f"{name}:{files[name]['image']}:{files[name]['label']}\n".encode())
-    return {"split": split, "count": len(files), "sha256": digest.hexdigest(), "files": files}
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        files = dict(pool.map(fingerprint, list_images(root / "images" / split)))
+    return _manifest(split, files)
 
 
 def freeze_test_set(config: dict[str, Any]) -> Path:
+    """Re-fingerprint the evaluation split and overwrite the frozen manifest.
+
+    Only for a deliberate test set change; commit the new manifest together with
+    the data (see docs/PIPELINE.md).
+    """
     manifest = build_manifest(config["data"]["dir"], config["evaluation"]["split"])
     path = write_json(resolve_path(config["data"]["test_manifest"]), manifest)
     print(f"Frozen {manifest['count']} test images, sha256={manifest['sha256']}")
@@ -94,16 +170,18 @@ def _compare_manifest(expected: dict, actual: dict) -> list[str]:
     ]
 
 
-def validate_data(config: dict[str, Any], report_path: str | Path) -> dict[str, Any]:
+def validate_data(
+    config: dict[str, Any], report_path: str | Path = DATA_VALIDATION_REPORT
+) -> dict[str, Any]:
     """Run all dataset checks, write a JSON report and raise if any check fails."""
-    from PIL import Image
-
     data_config = config["data"]
     root = resolve_path(data_config["dir"])
-    names = {int(key): value for key, value in data_config["class_names"].items()}
+    names = int_keys(data_config["class_names"])
+    test_split = config["evaluation"]["split"]
     errors: list[str] = []
     report: dict[str, Any] = {"splits": {}}
     hashes: dict[str, set[str]] = {}
+    test_checks: list[_ImageCheck] | None = None
 
     for split in SPLITS:
         image_dir, label_dir = root / "images" / split, root / "labels" / split
@@ -111,44 +189,27 @@ def validate_data(config: dict[str, Any], report_path: str | Path) -> dict[str, 
             errors.append(f"{split}: missing images/ or labels/ directory")
             continue
 
-        images = _images(image_dir)
+        images = list_images(image_dir)
+        check = partial(_check_image, root=root, split=split, num_classes=len(names))
+        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+            checks = list(pool.map(check, images))
+        if split == test_split:
+            test_checks = checks
+
         counts: Counter = Counter()
         missing_labels = corrupt = background = 0
         bad_labels: list[str] = []
-        split_hashes = set()
+        for result in checks:
+            corrupt += not result.readable
+            if result.label_sha256 is None:
+                missing_labels += 1
+                continue
+            counts.update(result.counts)
+            background += not result.counts
+            bad_labels += result.problems
 
-        def inspect(image: Path) -> tuple[str, bool, Counter | None, list[str]]:
-            try:
-                with Image.open(image) as handle:
-                    handle.verify()
-                readable = True
-            except Exception:
-                readable = False
-            label = label_dir / f"{image.stem}.txt"
-            if not label.exists():
-                return sha256_file(image), readable, None, []
-            label_counts, problems = check_label_lines(
-                label.read_text(encoding="utf-8"), len(names)
-            )
-            return sha256_file(image), readable, label_counts, [
-                f"{split}/{label.name} {problem}" for problem in problems
-            ]
-
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            for digest, readable, label_counts, problems in pool.map(inspect, images):
-                split_hashes.add(digest)
-                corrupt += not readable
-                if label_counts is None:
-                    missing_labels += 1
-                    continue
-                counts.update(label_counts)
-                background += not label_counts
-                bad_labels += problems
-
-        orphan_labels = len(
-            {p.stem for p in label_dir.glob("*.txt")} - {p.stem for p in images}
-        )
-        hashes[split] = split_hashes
+        orphan_labels = len({p.stem for p in label_dir.glob("*.txt")} - {p.stem for p in images})
+        hashes[split] = {result.image_sha256 for result in checks}
         instances = {names[class_id]: counts.get(class_id, 0) for class_id in names}
         report["splits"][split] = {
             "images": len(images),
@@ -173,8 +234,7 @@ def validate_data(config: dict[str, Any], report_path: str | Path) -> dict[str, 
             if count < minimum:
                 errors.append(f"{split}: only {count} '{name}' boxes (minimum {minimum})")
 
-    test_split = config["evaluation"]["split"]
-    if test_split in hashes:
+    if test_checks is not None:
         others = set().union(*(hashes[s] for s in SPLITS if s != test_split and s in hashes))
         leaked = len(hashes[test_split] & others)
         share = leaked / max(len(hashes[test_split]), 1)
@@ -187,7 +247,7 @@ def validate_data(config: dict[str, Any], report_path: str | Path) -> dict[str, 
 
         manifest_path = resolve_path(data_config["test_manifest"])
         if manifest_path.exists():
-            actual = build_manifest(root, test_split)
+            actual = _manifest_from_checks(test_split, test_checks)
             report["test_set_sha256"] = actual["sha256"]
             errors += _compare_manifest(read_json(manifest_path), actual)
         else:

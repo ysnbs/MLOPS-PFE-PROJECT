@@ -6,7 +6,8 @@ FireGuard watches still frames from fixed cameras (warehouses, car parks,
 building exteriors) and raises an alert when it sees **fire** or **smoke**.
 The model is a YOLO object detector served behind an HTTP API: a frame goes
 in, boxes with a class and a confidence come out, and any box above the
-operating threshold (`evaluation.confidence`, 0.25) triggers an alert.
+operating threshold (`evaluation.confidence` in `config/config.yaml`) triggers
+an alert.
 
 What matters, in order:
 
@@ -16,7 +17,7 @@ What matters, in order:
 2. **Keep false alarms tolerable.** Operators stop trusting a system that
    cries wolf, so fire **precision** has a floor too.
 3. **Answer fast enough to matter.** Alerts are only useful within seconds;
-   the serving pods run on CPU, so **CPU latency** is gated.
+   the API serves on CPU, so **CPU latency** is gated.
 
 Out of scope for now: video tracking across frames, night/IR cameras,
 estimating fire size.
@@ -28,13 +29,12 @@ estimating fire size.
 | Source | Kaggle `sayedgamal99/smoke-fire-detection-yolo` (bootstrap: `python main.py ingest`) |
 | Format | YOLO detection, classes `0: smoke`, `1: fire` |
 | Location | `data/fireguard/`, versioned with DVC (`data/fireguard.dvc`) |
-| Size | 21,527 images, 2.9 GB |
+| Splits | `train`, `val`, `test` |
 
-| Split | Images | Background (no box) | Smoke boxes | Fire boxes |
-|---|---:|---:|---:|---:|
-| train | 14,122 | 6,458 | 7,794 | 9,638 |
-| val | 3,099 | 1,375 | 1,756 | 2,176 |
-| test | 4,306 | 2,005 | 2,315 | 2,878 |
+Per-split counts (images, background images, smoke and fire boxes) are
+recomputed by every `validate_data` run and written to
+`reports/data_validation.json`; that file, not this document, is the
+current source.
 
 The many background images (fire-free scenes) are kept on purpose: they are
 what teaches the model not to alert on sunsets, red lights and steam.
@@ -50,29 +50,23 @@ images also appear in train/val (data leakage).
 All gates are measured on this split only. It is never used for training or
 for choosing hyperparameters (that is what `val` is for).
 
-Changing the test set is allowed, but only deliberately:
-
-```powershell
-python main.py freeze-test-set      # rewrites the manifest
-git add contracts/test_set_manifest.json data/fireguard.dvc
-git commit -m "data: new frozen test set (reason...)"
-```
-
-Metrics from before and after such a commit are not comparable; say so in
-the commit message.
+Changing the test set is allowed, but only deliberately; the procedure is in
+[PIPELINE.md, "Changing the data"](PIPELINE.md#changing-the-data). Metrics from
+before and after such a change are not comparable.
 
 ## Targets (quality gates)
 
-Defined in `config/config.yaml` under `gates`, checked by `python main.py gate`.
+Thresholds live only in `config/config.yaml` under `gates` (this document names
+the keys, not the numbers); they are checked by `python main.py gate`.
 
-| Gate | Target | Why |
+| Gate | Config key | Why |
 |---|---|---|
-| Fire recall @ conf 0.25, IoU 0.5 | ≥ 0.80 | primary safety metric |
-| Smoke recall @ conf 0.25 | ≥ 0.70 | early warning; smoke boxes are fuzzier |
-| Fire precision @ conf 0.25 | ≥ 0.60 | caps false alarms |
-| mAP50 (both classes) | ≥ 0.60 | overall detection quality |
-| Regression vs champion | ≤ 0.02 drop per metric | a new model must not be worse than production |
-| CPU latency p95 (640 px, 1 image) | ≤ 250 ms | serving pods are CPU-only |
+| Fire recall at `evaluation.confidence`, IoU 0.5 | `gates.min_recall.fire` | primary safety metric |
+| Smoke recall at `evaluation.confidence` | `gates.min_recall.smoke` | early warning; smoke boxes are fuzzier |
+| Fire precision at `evaluation.confidence` | `gates.min_precision.fire` | caps false alarms |
+| mAP50 (both classes) | `gates.min_map50` | overall detection quality |
+| Regression vs champion | `gates.max_regression` (max drop per metric) | a new model must not be worse than production |
+| CPU latency p95 (`training.imgsz`, 1 image) | `gates.max_latency_p95_ms` | the API serves on CPU |
 | Weights checksum | equals the sha256 recorded at training | what was evaluated is what ships |
 | I/O contract | `contracts/model_contract.yaml` | the API works with any model that passes |
 

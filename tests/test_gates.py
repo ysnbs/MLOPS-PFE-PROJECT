@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from src.contract import check_detections
-from src.evaluate import metrics_at_threshold
+from src.evaluate import flatten_eval, metrics_at_threshold
 from src.gates import evaluate_gates, gate_metrics
 
 GATES = {
@@ -18,11 +18,13 @@ LATENCY = {"p95_ms": 120.0, "device": "cpu"}
 
 
 def report(fire_recall=0.9, smoke_recall=0.8, fire_precision=0.7, map50=0.7) -> dict:
+    ap = {"ap50": 0.7, "ap50_95": 0.4}
     return {
         "map50": map50,
+        "map50_95": 0.4,
         "classes": {
-            "fire": {"recall": fire_recall, "precision": fire_precision},
-            "smoke": {"recall": smoke_recall, "precision": 0.7},
+            "fire": {"recall": fire_recall, "precision": fire_precision, **ap},
+            "smoke": {"recall": smoke_recall, "precision": 0.7, **ap},
         },
     }
 
@@ -64,12 +66,30 @@ def test_small_drop_within_tolerance_passes() -> None:
     assert failed(evaluate_gates(GATES, report(fire_recall=0.90), LATENCY, champion)) == []
 
 
+def test_flatten_eval_keys() -> None:
+    flat = flatten_eval(report())
+    per_class = {
+        f"{c}_{k}" for c in ("fire", "smoke") for k in ("precision", "recall", "ap50", "ap50_95")
+    }
+    assert set(flat) == {"map50", "map50_95"} | per_class
+
+
+def test_gate_metrics_keys() -> None:
+    assert set(gate_metrics(report())) == {
+        "map50",
+        "fire_recall",
+        "fire_precision",
+        "smoke_recall",
+        "smoke_precision",
+    }
+
+
 def test_metrics_at_operating_threshold() -> None:
     px = np.linspace(0, 1, 1000)
     box = SimpleNamespace(
         px=px,
         ap_class_index=np.array([0, 1]),
-        p_curve=np.vstack([px, px]),          # precision == confidence
+        p_curve=np.vstack([px, px]),  # precision == confidence
         r_curve=np.vstack([1 - px, 1 - px]),  # recall falls as confidence rises
         ap50=np.array([0.6, 0.8]),
         ap=np.array([0.3, 0.5]),

@@ -1,0 +1,36 @@
+name: pr-report
+
+# When a PR from `yassine` to main is opened (or reopened), post the report the
+# ML pipeline already committed to the branch (reports/pr_report.md). Runs on a
+# GitHub-hosted machine and executes no training code.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pyyaml
+      - name: Post the pipeline report
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f reports/pr_report.md ]; then
+            python -m src.pr_report comment --branch "${{ github.head_ref }}"
+          else
+            echo "No pipeline report on this branch yet; the ml-pipeline run will post it."
+          fi
