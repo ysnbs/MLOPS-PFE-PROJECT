@@ -1,0 +1,8 @@
+[cache]
+    dir = C:/mlops/dvc-cache
+    type = "hardlink,copy"
+[core]
+    remote = local
+    autostage = true
+['remote "local"']
+    url = C:/mlops/dvc-remote

@@ -1,0 +1,84 @@
+# Single source of truth for the pipeline. DVC tracks the sections each stage
+# depends on (see dvc.yaml), so changing a value here re-runs only those stages.
+
+dataset:
+  # Used only by `python main.py ingest` to bootstrap data/fireguard from Kaggle.
+  kaggle_id: "sayedgamal99/smoke-fire-detection-yolo"
+  use_original_split: true
+  seed: 42
+  image_extensions:
+    - ".jpg"
+    - ".jpeg"
+    - ".png"
+
+data:
+  dir: "data/fireguard"            # DVC-tracked dataset (images/ + labels/)
+  yaml: "data/fireguard.yaml"      # Ultralytics dataset file (relative paths)
+  class_names:
+    0: "smoke"
+    1: "fire"
+  test_manifest: "contracts/test_set_manifest.json"   # frozen test set fingerprint
+  checks:
+    min_instances_per_class:       # per split, guards against a broken export
+      train: 1000
+      val: 200
+      test: 200
+    max_cross_split_duplicates: 0.01   # share of test images also found in train/val
+
+model:
+  weights: "models/base/yolo11s.pt"   # DVC-tracked pretrained weights
+  device: 0
+  workers: 0
+  project: "runs"
+  name: "fireguard"
+  exist_ok: true
+
+training:
+  epochs: 80
+  imgsz: 640
+  batch: 8
+  patience: 15
+  seed: 42
+  deterministic: true
+  fraction: 1.0
+  optimizer: "AdamW"
+  lr0: 0.002
+  cos_lr: true
+  hsv_h: 0.02
+  hsv_s: 0.7
+  hsv_v: 0.4
+  mosaic: 1.0
+  fliplr: 0.5
+  scale: 0.5
+  plots: true
+
+evaluation:
+  split: "test"
+  confidence: 0.25        # operating threshold used by the API to raise alerts
+  iou: 0.7
+  latency:
+    device: "cpu"         # the serving pods run on CPU
+    imgsz: 640
+    warmup: 10
+    runs: 100
+
+gates:
+  min_recall:             # recall at evaluation.confidence, IoU 0.5
+    fire: 0.80
+    smoke: 0.70
+  min_precision:
+    fire: 0.60
+  min_map50: 0.60
+  max_regression: 0.02    # allowed drop vs the current champion, per metric
+  max_latency_p95_ms: 250
+
+mlflow:
+  tracking_uri: "http://127.0.0.1:5000"   # overridden by MLFLOW_TRACKING_URI
+  experiment: "fireguard"
+  registered_model: "fireguard-detector"
+  champion_alias: "champion"
+  candidate_alias: "candidate"
+
+inference:
+  confidence: 0.25
+  output_dir: "runs/inference"

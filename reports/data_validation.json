@@ -1,0 +1,44 @@
+{
+  "errors": [],
+  "passed": true,
+  "splits": {
+    "test": {
+      "background_images": 2005,
+      "corrupt_images": 0,
+      "images": 4306,
+      "instances": {
+        "fire": 2878,
+        "smoke": 2311
+      },
+      "invalid_label_lines": 0,
+      "missing_labels": 0,
+      "orphan_labels": 0
+    },
+    "train": {
+      "background_images": 6458,
+      "corrupt_images": 0,
+      "images": 14122,
+      "instances": {
+        "fire": 9631,
+        "smoke": 7788
+      },
+      "invalid_label_lines": 0,
+      "missing_labels": 0,
+      "orphan_labels": 0
+    },
+    "val": {
+      "background_images": 1375,
+      "corrupt_images": 0,
+      "images": 3099,
+      "instances": {
+        "fire": 2176,
+        "smoke": 1755
+      },
+      "invalid_label_lines": 0,
+      "missing_labels": 0,
+      "orphan_labels": 0
+    }
+  },
+  "test_images_also_in_train_or_val": 0,
+  "test_set_sha256": "a62253b18548955c3e2a9140686a6289f5271e8e816970f48c7f21d6d0a0e131"
+}

@@ -1,0 +1,6 @@
+outs:
+- md5: 8cedf2e7ed997924bd5f05a25ba9d369.dir
+  size: 3125242232
+  nfiles: 43054
+  hash: md5
+  path: fireguard

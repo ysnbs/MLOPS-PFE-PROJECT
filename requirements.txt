@@ -1,0 +1,11 @@
+# Direct dependencies. Exact, reproducible versions live in requirements.lock;
+# regenerate it with `python -m pip freeze` after changing this file.
+torch
+ultralytics
+kagglehub
+PyYAML
+Pillow
+numpy
+dvc
+mlflow
+pytest

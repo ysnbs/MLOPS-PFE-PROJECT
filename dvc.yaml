@@ -1,0 +1,71 @@
+# FireGuard training pipeline. `dvc repro` runs only the stages whose
+# dependencies (code, data, params) changed; dvc.lock records the exact
+# hashes of every input and output, which is what makes runs reproducible.
+stages:
+  validate_data:
+    cmd: python main.py validate-data
+    deps:
+      - main.py
+      - src/data_checks.py
+      - data/fireguard
+      - contracts/test_set_manifest.json
+    params:
+      - config/config.yaml:
+          - data
+          - evaluation.split
+    metrics:
+      - reports/data_validation.json:
+          cache: false
+
+  train:
+    cmd: python main.py train
+    deps:
+      - src/train.py
+      - data/fireguard
+      - data/fireguard.yaml
+      - models/base/yolo11s.pt
+      - reports/data_validation.json
+    params:
+      - config/config.yaml:
+          - model
+          - training
+    outs:
+      - models/candidate
+    metrics:
+      - reports/train.json:
+          cache: false
+
+  evaluate:
+    cmd: python main.py evaluate
+    deps:
+      - src/evaluate.py
+      - models/candidate
+      - data/fireguard
+      - data/fireguard.yaml
+    params:
+      - config/config.yaml:
+          - evaluation
+    metrics:
+      - reports/eval.json:
+          cache: false
+      - reports/latency.json:
+          cache: false
+
+  gate:
+    cmd: python main.py gate
+    # The champion lives in the MLflow registry, outside DVC's view, so the
+    # gate re-runs every time instead of trusting a cached verdict.
+    always_changed: true
+    deps:
+      - src/gates.py
+      - src/contract.py
+      - contracts/model_contract.yaml
+      - models/candidate
+      - reports/eval.json
+      - reports/latency.json
+    params:
+      - config/config.yaml:
+          - gates
+    metrics:
+      - reports/gate.json:
+          cache: false

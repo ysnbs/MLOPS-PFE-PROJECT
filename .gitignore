@@ -1,0 +1,21 @@
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Data and models are versioned by DVC, not git
+/data/fireguard
+/models/base/yolo11s.pt
+/models/candidate
+/weights/
+*.pt
+
+# Training/eval scratch output (the useful parts go to MLflow)
+/runs/
+
+# Local agent tooling
+/.agents/
+/.claude/
+skills-lock.json

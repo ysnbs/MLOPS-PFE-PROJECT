@@ -1,0 +1,9 @@
+# Ultralytics dataset definition. `path` is relative to the repository root,
+# so every command must run from there (main.py, dvc repro and CI all do).
+path: data/fireguard
+train: images/train
+val: images/val
+test: images/test
+names:
+  0: smoke
+  1: fire

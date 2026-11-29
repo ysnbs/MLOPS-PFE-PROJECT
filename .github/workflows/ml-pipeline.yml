@@ -1,0 +1,83 @@
+name: ml-pipeline
+
+# Runs the DVC pipeline (validate data -> train -> evaluate -> gate) on the
+# self-hosted GPU runner. Never triggered by pull requests: a PR from a fork
+# would otherwise execute arbitrary code on the runner machine.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "data/*.dvc"
+      - "data/fireguard.yaml"
+      - "models/base/*.dvc"
+      - "config/**"
+      - "contracts/**"
+      - "src/**"
+      - "main.py"
+      - "dvc.yaml"
+      - "requirements.lock"
+  workflow_dispatch:
+
+concurrency:
+  group: ml-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # to commit dvc.lock and reports back to main
+
+jobs:
+  pipeline:
+    runs-on: [self-hosted, windows, gpu]
+    timeout-minutes: 1440
+    env:
+      MLOPS_HOME: C:\mlops
+      MLFLOW_TRACKING_URI: http://127.0.0.1:5000
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python environment (persistent venv in MLOPS_HOME)
+        run: |
+          & .\scripts\setup_mlops.ps1 -SkipDvcPull
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "$env:MLOPS_HOME\venv\Scripts" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: MLflow server is up
+        run: Invoke-RestMethod "$env:MLFLOW_TRACKING_URI/health"
+
+      - name: Unit tests
+        run: python -m pytest -q
+
+      - name: Pull data and models
+        run: dvc pull
+
+      - name: Run pipeline (fails if the quality gate rejects the model)
+        run: dvc repro
+
+      - name: Register model in MLflow
+        run: python main.py register
+
+      - name: Push DVC outputs
+        run: dvc push
+
+      - name: Commit dvc.lock and reports
+        run: |
+          git config user.name "fireguard-ci"
+          git config user.email "fireguard-ci@users.noreply.github.com"
+          git add dvc.lock reports
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { "Nothing to commit"; exit 0 }
+          git commit -m "ci: pipeline results for ${{ github.sha }} [skip ci]"
+          git push origin HEAD:main
+          exit $LASTEXITCODE
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: reports/
+          if-no-files-found: ignore

@@ -1,0 +1,24 @@
+# What every model served by the FireGuard API must satisfy. The quality gate
+# checks a candidate against this file; the API (next phase) is written
+# against it, so a model that passes can be swapped in without code changes.
+task: detect
+class_names:
+  0: smoke
+  1: fire
+imgsz: 640
+
+input:
+  # (width, height) of synthetic frames the model must handle: square,
+  # 1080p landscape, portrait phone photo and a tiny thumbnail.
+  sizes:
+    - [640, 640]
+    - [1920, 1080]
+    - [720, 1280]
+    - [64, 64]
+  # PIL modes the API may receive (grayscale CCTV, PNG with alpha).
+  modes: [RGB, L, RGBA]
+
+output:
+  # Per detection: box in pixel xyxy of the original image, confidence, class id.
+  fields: [xyxy, conf, cls]
+  box_tolerance_px: 1.0

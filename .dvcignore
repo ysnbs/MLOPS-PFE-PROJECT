@@ -1,0 +1,3 @@
+# Ultralytics writes label caches next to the labels; they are derived files
+# and must not change the dataset hash.
+*.cache
