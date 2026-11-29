@@ -17,6 +17,8 @@ env:
   KUBECONFORM_VERSION: "v0.8.0"
   KUBECONFORM_SHA256: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883"
   KUBERNETES_VERSION: "1.35.0"  # k3s v1.35.5 in infra/k3d/cluster.yaml
+  # CRD schemas (AppProject, Application, SealedSecret), pinned to a commit of datreeio/CRDs-catalog.
+  CRD_SCHEMAS: "https://raw.githubusercontent.com/datreeio/CRDs-catalog/b50f3fbc45169a14b6d2d3f767b32fd96ef4a3fa/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 
 jobs:
   terraform:
@@ -51,17 +53,26 @@ jobs:
             "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
           echo "${KUBECONFORM_SHA256}  /tmp/kubeconform.tar.gz" | sha256sum -c -
           tar -xzf /tmp/kubeconform.tar.gz -C /usr/local/bin kubeconform
-      - name: helm lint, template and kubeconform (staging, prod)
+      - name: helm lint, template and kubeconform (defaults, staging, prod)
         run: |
           chart=deploy/helm/fireguard-api
+          helm lint "$chart" --strict
+          helm template fireguard-api "$chart" -n staging > /tmp/defaults.yaml
           for env in staging prod; do
             helm lint "$chart" --strict -f "$chart/values-$env.yaml"
             helm template fireguard-api "$chart" -n "$env" -f "$chart/values-$env.yaml" > "/tmp/$env.yaml"
-            kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" "/tmp/$env.yaml"
           done
+          # The SealedSecret is validated against its CRD schema, not skipped.
+          kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
+            -schema-location default -schema-location "$CRD_SCHEMAS" \
+            /tmp/defaults.yaml /tmp/staging.yaml /tmp/prod.yaml
+      - name: chart renders no RBAC objects (the API never calls the Kubernetes API)
+        run: |
+          if grep -hE '^kind: (Cluster)?Role(Binding)?$' /tmp/defaults.yaml /tmp/staging.yaml /tmp/prod.yaml; then
+            echo "::error::the chart renders RBAC objects"; exit 1
+          fi
       - name: kubeconform Argo CD manifests
         run: |
           kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
-            -schema-location default \
-            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/b50f3fbc45169a14b6d2d3f767b32fd96ef4a3fa/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-            deploy/argocd/apps
+            -schema-location default -schema-location "$CRD_SCHEMAS" \
+            deploy/argocd/apps infra/terraform/platform/manifests

@@ -142,11 +142,19 @@ job timeout is 24 h and only one pipeline runs at a time.
 |---|---|
 | `GET /health` | liveness, always 200 |
 | `GET /ready` | 200 once the model is loaded, its sha256 matches `release.json` and the model card, and the contract self-test passed; otherwise 503 with the problems |
-| `GET /metadata` | model version, sha256, MLflow run, git commit, classes, alert threshold |
+| `GET /metadata` | model version, sha256, MLflow run, git commit, classes, alert threshold, `auth_required` |
 | `POST /predict` | multipart `file` (JPEG/PNG/WEBP/BMP, max 10 MiB / 40 MP): boxes + `alert` (any box at or above the registered `operating_threshold`). 413 too large, 415 not an image, 400 corrupt, 503 not ready |
 
 Settings (env): `FIREGUARD_MODEL_DIR` (/opt/model), `FIREGUARD_CONTRACT`,
-`FIREGUARD_MAX_UPLOAD_BYTES`, `FIREGUARD_MAX_PIXELS`, `FIREGUARD_TORCH_THREADS` (2).
+`FIREGUARD_MAX_UPLOAD_BYTES`, `FIREGUARD_MAX_PIXELS`, `FIREGUARD_TORCH_THREADS` (2),
+`FIREGUARD_API_KEY` or `FIREGUARD_API_KEY_FILE` (file wins).
+
+**API key:** when a key is set, `/metadata` and `/predict` require the header
+`X-API-Key` (constant-time check) and answer 401 otherwise; `/health` and `/ready`
+stay open for the Kubernetes probes. No key = auth off (local smoke tests). If
+`FIREGUARD_API_KEY_FILE` points to a missing or empty file the service refuses to
+start, so a broken secret mount never yields an open API. In the cluster the key
+comes from a Sealed Secret mounted as a file (see "Local cluster and GitOps deployment").
 
 The model is **baked into the image** and the tag is the registry version:
 
@@ -193,20 +201,33 @@ Details: [infra/README.md](../infra/README.md) (Terraform, k3d, Argo CD) and
 ```powershell
 .\scripts\cluster.ps1 up       # k3d cluster + registry (localhost:5005), staging/prod/argocd namespaces, Argo CD
 .\scripts\cluster.ps1 status   # nodes, namespaces, Argo CD applications
-.\scripts\cluster.ps1 down     # destroy everything (frees ~2 GB RAM)
+.\scripts\cluster.ps1 down     # destroy everything (frees ~2 GB RAM; backs up the sealing key first)
+.\scripts\cluster.ps1 backup-key  # export the Sealed Secrets key to C:\mlops\sealed-secrets\ 
+.\scripts\cluster.ps1 restore-key # load it back and restart the controller
 ```
+
+**Keep `C:\mlops\sealed-secrets\` safe** (never in Git): it holds the key that
+decrypts every committed SealedSecret. The first `up` creates it; every later `up`
+re-installs it before the controller starts, so a recreated cluster still
+unseals the secrets already in Git.
 
 Argo CD watches `main`: `deploy/argocd/apps` (app-of-apps) defines
 `fireguard-staging` and `fireguard-prod`, each rendering
 `deploy/helm/fireguard-api` with `values-<env>.yaml`. The image tag in that file
 **is** what runs in the environment, so every deployment is a Git change:
 
+0. Once per environment (and to rotate): `.\scripts\seal_secret.ps1 -Env staging|prod`
+   generates the API key (plaintext only in `C:\mlops\secrets\fireguard-api-key-<env>.txt`)
+   and writes its SealedSecret ciphertext into `values-<env>.yaml`; commit it through a PR.
 1. `.\scripts\build_image.ps1 -Ref champion` -> `fireguard-api:vN` (exported, Trivy-scanned, smoke-tested)
 2. `.\scripts\publish_image.ps1 -Tag vN` -> pushed to the cluster registry (existing `vN` tags are never overwritten)
 3. `.\scripts\release.ps1 -Env staging -Tag vN` -> edits `values-staging.yaml`; commit it on `yassine`, PR, merge
 4. Argo CD syncs staging; `.\scripts\smoke_test_env.ps1 -Env staging` must pass
 5. `.\scripts\release.ps1 -Env prod -Tag vN` (refused unless staging runs `vN` and its smoke test passes) -> PR, merge
 6. `.\scripts\smoke_test_env.ps1 -Env prod`
+
+`smoke_test_env.ps1` reads the key from `C:\mlops\secrets\` and also checks that
+`/predict` and `/metadata` answer 401 without it.
 
 **Rollback** = `git revert <release commit>` through a PR: Argo CD syncs the
 previous tag back. `release.ps1` prints this command for the commit it
@@ -216,3 +237,14 @@ re-apply what is in Git.
 Argo CD UI: `kubectl port-forward svc/argocd-server -n argocd 8081:443`, then
 http://localhost:8081 (user `admin`, password from the
 `argocd_admin_password_command` Terraform output).
+
+### Security baseline (staging and prod)
+
+| Control | Where |
+|---|---|
+| Pods non-root (uid 10001), read-only root FS, no privilege escalation, all capabilities dropped, seccomp RuntimeDefault; namespaces enforce Pod Security `restricted` | chart `templates/deployment.yaml`, `infra/terraform/platform/namespaces.tf` |
+| Least privilege: the app's ServiceAccount mounts no token and has **no** Role/RoleBinding | chart `templates/serviceaccount.yaml`, `tests/test_deploy.py` |
+| Secrets only as SealedSecrets (strict scope: bound to name + namespace); the API key is mounted as a 0400 file, never an env var | chart `templates/sealedsecret.yaml`, `scripts/seal_secret.ps1` |
+| NetworkPolicy: default deny in and out; in only from Traefik on the HTTP port, out only DNS | chart `templates/networkpolicy.yaml` |
+| Requests/limits on every container, plus ResourceQuota + LimitRange per namespace | chart `values*.yaml`, `namespaces.tf`, Argo CD and sealed-secrets values |
+| Argo CD: built-in `default` project locked (no repos, no destinations); `fireguard` project may deploy only the 7 kinds the chart renders, only to staging/prod, no cluster-scoped resources; RBAC default `role:readonly`; a `deployer` account can only get/sync fireguard apps | `deploy/argocd/apps/project.yaml`, `infra/terraform/platform/` |

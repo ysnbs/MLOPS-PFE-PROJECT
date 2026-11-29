@@ -28,5 +28,11 @@ spec:
       kind: Ingress
     - group: policy
       kind: PodDisruptionBudget
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    # Ciphertext only. The Secret it unseals into is created by the sealed-secrets controller
+    # (owned by the SealedSecret), never by Argo CD: Secret is deliberately not listed.
+    - group: bitnami.com
+      kind: SealedSecret
   orphanedResources:
     warn: true

@@ -9,15 +9,19 @@
 | Traefik ingress (bundled with k3s) | `http://localhost:8080` (+ `Host:` header) |
 | Kubernetes API | `https://127.0.0.1:6550`, context `k3d-fireguard` |
 | Namespaces `staging`, `prod` (quota, limit range, PSA `restricted`), `argocd` | `infra/terraform/platform/namespaces.tf` |
-| Argo CD (argo-cd chart `10.19.1`) + bootstrap project + root app | `infra/terraform/platform/argocd.tf` |
+| Sealed Secrets controller (chart `2.22.0`, controller `0.41.2`) in `kube-system` | `infra/terraform/platform/sealed-secrets.tf` |
+| Argo CD (argo-cd chart `10.19.1`) + bootstrap project + root app, `default` project locked | `infra/terraform/platform/argocd.tf` |
 
 ```powershell
-.\scripts\cluster.ps1 up       # terraform init/apply: cluster, then platform
-.\scripts\cluster.ps1 status   # nodes, namespaces, Argo CD pods/apps, container CPU/RAM
-.\scripts\cluster.ps1 down     # destroy in reverse order (deletes the cluster and registry)
+.\scripts\cluster.ps1 up           # terraform init/apply: cluster, then platform (+ sealing key restore/backup)
+.\scripts\cluster.ps1 status       # nodes, namespaces, Argo CD pods/apps, sealing keys, container CPU/RAM
+.\scripts\cluster.ps1 down         # destroy in reverse order (deletes the cluster and registry)
+.\scripts\cluster.ps1 backup-key   # export the Sealed Secrets key to C:\mlops\sealed-secrets
+.\scripts\cluster.ps1 restore-key  # load it back into a running cluster, restart the controller
 ```
 
-Prerequisites: Docker Desktop (Linux containers), terraform 1.17, k3d 5.9, kubectl, helm.
+Prerequisites: Docker Desktop (Linux containers), terraform 1.17, k3d 5.9, kubectl, helm,
+kubeseal 0.41.
 `k3d` also merges the context `k3d-fireguard` into `~/.kube/config` and switches to it.
 
 ## Design
@@ -36,7 +40,9 @@ Prerequisites: Docker Desktop (Linux containers), terraform 1.17, k3d 5.9, kubec
   and no `.terraform.lock.hcl`.
 - **Pinned versions.** Providers `hashicorp/kubernetes = 3.5.0`, `hashicorp/helm = 3.3.0`
   (lock file with windows/linux/darwin hashes, committed), charts `argo-cd 10.19.1`
-  (Argo CD v3.6.3) and `argocd-apps 2.0.10`, image `rancher/k3s:v1.35.5-k3s1`.
+  (Argo CD v3.6.3), `argocd-apps 2.0.10` and `sealed-secrets 2.22.0` (controller 0.41.2 =
+  kubeseal 0.41.2; repo `https://bitnami.github.io/sealed-secrets`, the project moved from
+  `bitnami-labs`, whose old Pages URL now returns 404), image `rancher/k3s:v1.35.5-k3s1`.
 - **App-of-apps.** Terraform creates only a `fireguard-bootstrap` AppProject (may manage just
   `Application`/`AppProject` objects in `argocd`, source = this repo) and the root Application
   `fireguard-root` → `deploy/argocd/apps` on `main`. The `fireguard` AppProject and the
@@ -44,10 +50,78 @@ Prerequisites: Docker Desktop (Linux containers), terraform 1.17, k3d 5.9, kubec
   Both are rendered with the `argocd-apps` chart (a helm_release), so no Argo CD CRD has to
   exist at plan time (which `kubernetes_manifest` would require).
 - **Laptop sizing.** Argo CD without Dex, notifications or the ApplicationSet controller
-  (replicas 0), small requests/limits. Quota per namespace fits a rolling update
+  (replicas 0); every Argo CD container (incl. the redis-secret-init hook Job) and the
+  sealed-secrets controller have requests and limits. The k3s-bundled components (Traefik,
+  CoreDNS, metrics-server, local-path, svclb) are k3s' own and keep k3s' defaults. Quota per namespace fits a rolling update
   (`maxSurge: 1`) of 1 (staging) / 2 (prod) API pods of 500m/1Gi request, 2 CPU/2Gi limit.
 - **No finalizers** on the Argo CD Applications, so `cluster.ps1 down` never hangs on a
   cascade delete (the cluster is deleted anyway).
+
+## Sealed Secrets
+
+The API key of each environment is committed as kubeseal ciphertext (`apiKey.sealed` in
+`deploy/helm/fireguard-api/values-<env>.yaml`, written by `scripts\seal_secret.ps1`). Only
+the controller's private key can decrypt it, so that key must outlive the cluster:
+`cluster.ps1 down` deletes the cluster, and a controller that starts without a key generates a
+new one, which cannot decrypt anything already in Git.
+
+**Bring-your-own key, kept outside Git and outside the Terraform state:**
+
+| Step | What happens |
+|---|---|
+| First `cluster.ps1 up` ever (no `C:\mlops\sealed-secrets\tls.crt`) | the controller generates a key; `up` then exports it (`backup-key`) |
+| Every later `up` (new cluster) | before the platform stack installs the controller, `up` creates the Secret `kube-system/sealed-secrets-key-backup` (type `kubernetes.io/tls`, label `sealedsecrets.bitnami.com/sealed-secrets-key=active`) from the backup; the controller adopts it at startup and generates nothing |
+| `up` on a running cluster | no-op if the cluster already has the backed-up key |
+| `down` | backs the key up first if no backup exists yet |
+
+Why not Terraform (`kubernetes_secret_v1` reading the files): the private key would be stored
+in `terraform.tfstate`. Why not generate it on Windows: `openssl` is not guaranteed to be
+installed, and .NET Framework (PowerShell 5.1) has no PEM key export; the controller's own key
+generation (RSA 4096, 10-year self-signed certificate) is the reference.
+Automatic key renewal is off (`keyrenewperiod: 0`), so the single backed-up key covers every
+SealedSecret; rotate on purpose (delete the key Secret, restart the controller, `backup-key`,
+re-seal both envs with `seal_secret.ps1`). `seal_secret.ps1` seals with the **backup**
+certificate and refuses if the cluster's certificate differs.
+
+The directory is ACL-restricted to the current user (`icacls`, no inheritance). `tls.key`
+decrypts every SealedSecret in the repo: never commit it; keep a second copy somewhere safe
+(password manager, encrypted USB) if the laptop matters.
+
+```powershell
+.\scripts\cluster.ps1 backup-key        # cluster -> C:\mlops\sealed-secrets\tls.crt, tls.key (older differing backup kept as *.bak)
+.\scripts\cluster.ps1 restore-key       # C:\mlops\sealed-secrets -> kube-system Secret, controller restarted
+kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key   # keys in the cluster
+kubeseal --fetch-cert                     # the active certificate (compare with tls.crt)
+```
+
+Manual restore (what `restore-key` does), e.g. on another machine:
+
+```powershell
+kubectl -n kube-system create secret tls sealed-secrets-key-backup --cert C:\mlops\sealed-secrets\tls.crt --key C:\mlops\sealed-secrets\tls.key
+kubectl -n kube-system label secret sealed-secrets-key-backup sealedsecrets.bitnami.com/sealed-secrets-key=active
+kubectl -n kube-system rollout restart deploy/sealed-secrets-controller
+```
+
+## Argo CD least privilege
+
+- The built-in `default` AppProject is locked (no source repo, no destination, no cluster kind,
+  every namespaced kind blacklisted): `manifests/argocd-default-project.yaml`, applied by
+  `terraform_data.argocd_default_project` with `kubectl apply --server-side --force-conflicts`
+  after each Argo CD install/upgrade. Server-side apply is required: Argo CD creates `default`
+  with `'*'` lists, and only a forced server-side apply of explicit empty lists replaces them
+  (Helm adoption and client-side apply leave them in place).
+- `fireguard-bootstrap` may only manage `Application`/`AppProject` in `argocd`; `fireguard`
+  (in Git) only the chart's kinds in `staging`/`prod` (see `deploy/README.md`).
+- RBAC (`argocd-rbac-cm`): `policy.default: role:readonly`; `admin` stays admin. Local account
+  `deployer` (login only, no API key) may `get` and `sync` apps of the `fireguard` project and
+  nothing else. It has no password until you set one:
+
+```powershell
+argocd login localhost:8081 --username admin --insecure --grpc-web
+argocd account update-password --account deployer --current-password <admin password>
+argocd admin settings rbac can deployer sync applications fireguard/fireguard-staging --namespace argocd   # Yes
+argocd admin settings rbac can deployer delete applications fireguard/fireguard-staging --namespace argocd # No
+```
 
 ## Argo CD
 

@@ -4,6 +4,7 @@ Run: uvicorn --factory serving.app:create_app. Everything app-wide (middleware,
 instrumentation) belongs in create_app; the routes live on `router`.
 """
 
+import hmac
 import io
 import logging
 import time
@@ -12,7 +13,17 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Request,
+    Response,
+    Security,
+    UploadFile,
+)
+from fastapi.security import APIKeyHeader
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .model import LoadedModel, load_model
@@ -46,6 +57,28 @@ def get_ready_model(request: Request) -> LoadedModel:
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 ReadyModelDep = Annotated[LoadedModel, Depends(get_ready_model)]
+
+API_KEY_HEADER = APIKeyHeader(
+    name="X-API-Key",
+    auto_error=False,  # missing header -> our 401 below, and no check at all when auth is off
+    description="Required when the server has FIREGUARD_API_KEY(_FILE) set",
+)
+
+
+def require_api_key(
+    settings: SettingsDep, key: Annotated[str | None, Security(API_KEY_HEADER)]
+) -> None:
+    """401 unless the X-API-Key header matches the configured key (no-op when none is set)."""
+    if settings.api_key is None:
+        return
+    if key is None or not hmac.compare_digest(key.encode(), settings.api_key.encode()):
+        raise HTTPException(
+            401, detail="missing or invalid API key", headers={"WWW-Authenticate": "APIKey"}
+        )
+
+
+# Routes that need the key; /health and /ready stay open for the kubelet probes.
+AUTHENTICATED = [Depends(require_api_key)]
 
 
 def too_large(what: str) -> HTTPException:
@@ -85,12 +118,12 @@ def ready(request: Request, response: Response) -> Ready:
     return Ready(ready=model.ready, problems=model.problems)
 
 
-@router.get("/metadata")
-def metadata(model: ReadyModelDep) -> Metadata:
-    return model.metadata
+@router.get("/metadata", dependencies=AUTHENTICATED, responses={401: {}, 503: {}})
+def metadata(model: ReadyModelDep, settings: SettingsDep) -> Metadata:
+    return model.metadata.model_copy(update={"auth_required": settings.api_key is not None})
 
 
-@router.post("/predict", responses={413: {}, 415: {}, 503: {}})
+@router.post("/predict", dependencies=AUTHENTICATED, responses={401: {}, 413: {}, 415: {}, 503: {}})
 def predict(file: UploadFile, model: ReadyModelDep, settings: SettingsDep) -> PredictResponse:
     """Detect fire and smoke in one JPEG/PNG/WEBP/BMP image."""
     data = file.file.read(settings.max_upload_bytes + 1)

@@ -23,3 +23,8 @@ __pycache__/
 /.claude/*
 !/.claude/settings.json
 skills-lock.json
+
+# Secrets never belong in Git (they live under C:/mlops; only SealedSecret ciphertext is committed)
+*.key
+tls.crt
+fireguard-api-key-*.txt

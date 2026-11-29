@@ -25,6 +25,20 @@ resource "helm_release" "argocd_bootstrap" {
     repo_url        = var.repo_url
     target_revision = var.target_revision
   })]
+  depends_on = [helm_release.argocd, kubernetes_namespace_v1.env, terraform_data.argocd_default_project]
+}
 
-  depends_on = [helm_release.argocd, kubernetes_namespace_v1.env]
+# Lock down the built-in "default" AppProject (see the manifest for why server-side apply).
+# kubectl instead of kubernetes_manifest, which needs the AppProject CRD at plan time.
+resource "terraform_data" "argocd_default_project" {
+  triggers_replace = [
+    helm_release.argocd.metadata.revision, # re-applied after every Argo CD install/upgrade
+    filesha256("${path.module}/manifests/argocd-default-project.yaml"),
+  ]
+
+  provisioner "local-exec" {
+    working_dir = path.module
+    environment = { KUBECONFIG = local.kubeconfig_path }
+    command     = "kubectl --context ${local.kube_context} apply --server-side --force-conflicts --field-manager terraform -f manifests/argocd-default-project.yaml"
+  }
 }

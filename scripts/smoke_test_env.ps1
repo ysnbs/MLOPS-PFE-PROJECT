@@ -1,13 +1,16 @@
 # Smoke-test a deployed environment through the k3d Traefik ingress (http://localhost:8080).
 #   .\scripts\smoke_test_env.ps1 -Env staging            expects the tag in values-staging.yaml
 #   .\scripts\smoke_test_env.ps1 -Env prod -Tag v7       expects v7 to be served
-# Checks /health 200, /ready 200 (waits up to -ReadyTimeoutSeconds), /metadata model_version
+# Checks /health 200, /ready 200 (waits up to -ReadyTimeoutSeconds), both without a key;
+# /metadata and /predict 401 without X-API-Key, then with the key from
+# <SecretsDir>\fireguard-api-key-<env>.txt (scripts/seal_secret.ps1): /metadata model_version
 # matches the tag (vN -> "N", dev -> "dev"), and POST /predict on a fixed fire test image.
 param(
     [Parameter(Mandatory = $true)][ValidateSet("staging", "prod")][string]$Env,
     [ValidatePattern('^(v\d+|dev)$')][string]$Tag,
     [string]$IngressUrl = "http://localhost:8080",
-    [int]$ReadyTimeoutSeconds = 120
+    [int]$ReadyTimeoutSeconds = 120,
+    [string]$SecretsDir = "C:\mlops\secrets"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -18,6 +21,8 @@ $fireLabel = Join-Path $root "data\fireguard\labels\test\000995.txt"
 $fireClass = 1
 $scratch = Join-Path ([IO.Path]::GetTempPath()) "fireguard-env-smoke-$PID"
 $responseFile = Join-Path $scratch "response.json"
+# The key goes to curl through a header file (-H @file), never on its command line.
+$authHeader = Join-Path $scratch "auth-header.txt"
 
 # image.<key> from a values file (the files are flat: "image:" then indented "key: value").
 function Get-ImageValue([string]$File, [string]$Key) {
@@ -53,6 +58,12 @@ try {
     $expectedVersion = $Tag -replace '^v', ''
     Write-Host "Smoke test $Env ($hostName via $IngressUrl), expecting $Tag (model_version $expectedVersion)"
 
+    $keyFile = Join-Path $SecretsDir "fireguard-api-key-$Env.txt"
+    if (-not (Test-Path $keyFile)) { throw "$keyFile missing (scripts\seal_secret.ps1 -Env $Env)" }
+    $key = (Get-Content -Raw $keyFile).Trim()
+    [IO.File]::WriteAllText($authHeader, "X-API-Key: $key", (New-Object System.Text.UTF8Encoding($false)))
+    $withKey = @("-H", "@$authHeader")
+
     if (-not (Test-Path $fireImage)) { throw "$fireImage missing (dvc pull)" }
     $classes = Get-Content $fireLabel | ForEach-Object { ($_ -split '\s+')[0] }
     if ($classes -notcontains "$fireClass") { throw "$fireLabel has no class $fireClass box" }
@@ -66,14 +77,20 @@ try {
     Assert-Status $ready 200 "GET /ready"
     Assert-Status (Send-Request "/health") 200 "GET /health"
 
-    $metadata = Send-Request "/metadata"
-    Assert-Status $metadata 200 "GET /metadata"
-    $served = ($metadata.Body | ConvertFrom-Json).model_version
-    if ($served -ne $expectedVersion) { throw "/metadata model_version is '$served', expected '$expectedVersion'" }
-    Write-Host "ok   /metadata model_version = $served"
+    Assert-Status (Send-Request "/metadata") 401 "GET /metadata without X-API-Key"
+    Assert-Status (Send-Request "/predict" @("-F", "file=@$fireImage")) 401 "POST /predict without X-API-Key"
+    Assert-Status (Send-Request "/metadata" @("-H", "X-API-Key: wrong-key")) 401 "GET /metadata with a wrong key"
 
-    $prediction = Send-Request "/predict" @("-F", "file=@$fireImage")
-    Assert-Status $prediction 200 "POST /predict $(Split-Path -Leaf $fireImage)"
+    $metadata = Send-Request "/metadata" $withKey
+    Assert-Status $metadata 200 "GET /metadata with X-API-Key"
+    $info = $metadata.Body | ConvertFrom-Json
+    if ($info.auth_required -ne $true) { throw "/metadata auth_required is '$($info.auth_required)', expected true" }
+    $served = $info.model_version
+    if ($served -ne $expectedVersion) { throw "/metadata model_version is '$served', expected '$expectedVersion'" }
+    Write-Host "ok   /metadata model_version = $served, auth_required = true"
+
+    $prediction = Send-Request "/predict" ($withKey + @("-F", "file=@$fireImage"))
+    Assert-Status $prediction 200 "POST /predict $(Split-Path -Leaf $fireImage) with X-API-Key"
     $result = $prediction.Body | ConvertFrom-Json
     $fields = "detections", "alert", "threshold", "image_width", "image_height", "inference_ms", "model_version"
     $missing = $fields | Where-Object { $result.PSObject.Properties.Name -notcontains $_ }

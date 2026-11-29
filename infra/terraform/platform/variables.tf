@@ -28,6 +28,12 @@ variable "argocd_apps_chart_version" {
   default     = "2.0.10"
 }
 
+variable "sealed_secrets_chart_version" {
+  description = "sealed-secrets chart version (bitnami/sealed-secrets); 2.22.0 = controller 0.41.2, matching kubeseal 0.41.2."
+  type        = string
+  default     = "2.22.0"
+}
+
 variable "environments" {
   description = "Application namespaces with their quota (sized for a CPU YOLO API on a laptop)."
   type = map(object({

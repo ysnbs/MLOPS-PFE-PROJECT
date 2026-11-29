@@ -1,5 +1,6 @@
 """API behaviour with a fake detector: no torch or ultralytics needed."""
 
+import hmac
 import io
 from pathlib import Path
 
@@ -7,11 +8,12 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+import serving.app
 import serving.model
 from serving.app import create_app
 from serving.model import LoadedModel, load_model
 from serving.schemas import Detection, Metadata
-from serving.settings import Settings
+from serving.settings import Settings, read_api_key
 from src.release import RELEASE
 from src.utils import sha256_file, write_json
 
@@ -59,8 +61,9 @@ def image_bytes(mode: str = "RGB", fmt: str = "PNG", size=(32, 24)) -> bytes:
     return buffer.getvalue()
 
 
-def post_image(client: TestClient, data: bytes, name: str = "frame.png"):
-    return client.post("/predict", files={"file": (name, data, "application/octet-stream")})
+def post_image(client: TestClient, data: bytes, name: str = "frame.png", headers=None):
+    files = {"file": (name, data, "application/octet-stream")}
+    return client.post("/predict", files=files, headers=headers)
 
 
 def test_health_is_always_ok() -> None:
@@ -172,3 +175,101 @@ def test_uploads_bypass_patched_image_open(client: TestClient, monkeypatch) -> N
     monkeypatch.setattr(Image, "open", patched)
     assert post_image(client, image_bytes()).status_code == 200
     assert post_image(client, b"not an image", "notes.txt").status_code == 415
+
+
+API_KEY = "s3cret-key"
+
+
+@pytest.fixture
+def auth_client():
+    model = LoadedModel(FakeDetector(0.9), METADATA)
+    with client_for(model, api_key=API_KEY) as test_client:
+        yield test_client
+
+
+@pytest.mark.parametrize("headers", [None, {"X-API-Key": "wrong"}, {"X-API-Key": ""}])
+def test_protected_routes_reject_missing_or_wrong_key(auth_client: TestClient, headers) -> None:
+    for response in (
+        post_image(auth_client, image_bytes(), headers=headers),
+        auth_client.get("/metadata", headers=headers),
+    ):
+        assert response.status_code == 401
+        assert response.headers["WWW-Authenticate"] == "APIKey"
+        assert API_KEY not in response.text
+
+
+def test_protected_routes_accept_right_key(auth_client: TestClient) -> None:
+    headers = {"X-API-Key": API_KEY}
+    assert post_image(auth_client, image_bytes(), headers=headers).status_code == 200
+    response = auth_client.get("/metadata", headers=headers)
+    assert response.status_code == 200 and response.json()["auth_required"] is True
+
+
+def test_key_is_checked_before_the_body(auth_client: TestClient) -> None:
+    assert auth_client.post("/predict").status_code == 401
+
+
+def test_probes_need_no_key(auth_client: TestClient) -> None:
+    assert auth_client.get("/health").status_code == 200
+    assert auth_client.get("/ready").status_code == 200
+    with client_for(LoadedModel(None, None, ["broken"]), api_key=API_KEY) as test_client:
+        assert test_client.get("/health").status_code == 200
+        assert test_client.get("/ready").status_code == 503
+
+
+def test_auth_disabled_without_key(client: TestClient) -> None:
+    assert client.get("/metadata").json()["auth_required"] is False
+    assert post_image(client, image_bytes(), headers={"X-API-Key": "anything"}).status_code == 200
+
+
+def test_key_compare_is_constant_time(auth_client: TestClient, monkeypatch) -> None:
+    calls = []
+    compare = hmac.compare_digest
+
+    def spy(a, b):
+        calls.append((type(a), type(b)))
+        return compare(a, b)
+
+    monkeypatch.setattr(serving.app.hmac, "compare_digest", spy)
+    auth_client.get("/metadata", headers={"X-API-Key": "wrong"})
+    assert calls == [(bytes, bytes)]
+
+
+def test_openapi_declares_api_key_scheme(auth_client: TestClient) -> None:
+    spec = auth_client.get("/openapi.json").json()
+    assert spec["components"]["securitySchemes"]["APIKeyHeader"]["name"] == "X-API-Key"
+    paths = spec["paths"]
+    assert paths["/predict"]["post"]["security"] == [{"APIKeyHeader": []}]
+    assert paths["/metadata"]["get"]["security"] == [{"APIKeyHeader": []}]
+    assert "security" not in paths["/health"]["get"]
+    assert "security" not in paths["/ready"]["get"]
+
+
+def test_api_key_from_env() -> None:
+    assert read_api_key({}) is None
+    assert read_api_key({"FIREGUARD_API_KEY": ""}) is None
+    assert read_api_key({"FIREGUARD_API_KEY": API_KEY}) == API_KEY
+
+
+def test_api_key_file_wins_and_is_stripped(tmp_path: Path) -> None:
+    key_file = tmp_path / "api-key"
+    key_file.write_text(f"  {API_KEY}\n", encoding="utf-8")
+    env = {"FIREGUARD_API_KEY_FILE": str(key_file), "FIREGUARD_API_KEY": "from-env"}
+    assert read_api_key(env) == API_KEY
+
+
+@pytest.mark.parametrize("content", [None, " \n"])
+def test_broken_key_file_fails_closed(tmp_path: Path, content) -> None:
+    key_file = tmp_path / "api-key"
+    if content is not None:
+        key_file.write_text(content, encoding="utf-8")
+    with pytest.raises((OSError, ValueError)):
+        read_api_key({"FIREGUARD_API_KEY_FILE": str(key_file)})
+
+
+def test_settings_from_env_reads_key_file(tmp_path: Path, monkeypatch) -> None:
+    key_file = tmp_path / "api-key"
+    key_file.write_text(API_KEY, encoding="utf-8")
+    monkeypatch.setenv("FIREGUARD_API_KEY_FILE", str(key_file))
+    settings = Settings.from_env()
+    assert settings.api_key == API_KEY and API_KEY not in repr(settings)

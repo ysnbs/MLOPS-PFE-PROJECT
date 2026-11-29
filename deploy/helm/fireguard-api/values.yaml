@@ -43,6 +43,32 @@ probes:
     periodSeconds: 20
     failureThreshold: 3
 
+# Seconds a terminating pod keeps serving before SIGTERM, so Traefik stops routing to it first.
+preStopSleepSeconds: 5
+
+# API key for /predict and /metadata (clients send the X-API-Key header). `sealed` is the
+# kubeseal ciphertext written by scripts/seal_secret.ps1 -Env <env> (strict scope: valid only
+# as SealedSecret <secretName> in that env's namespace). The controller decrypts it into the
+# Secret <secretName>, mounted read-only as a file (FIREGUARD_API_KEY_FILE), never an env var.
+# Empty = no SealedSecret, no key: auth disabled.
+apiKey:
+  sealed: ""
+  secretName: fireguard-api   # sealed into the ciphertext: must match seal_secret.ps1 (--name)
+  mountPath: /var/run/secrets/fireguard
+
+# Default-deny for the API pods: ingress only from the ingress controller pods on the http port,
+# egress only to cluster DNS (the model is baked into the image: no outbound traffic).
+networkPolicy:
+  enabled: true
+  ingressController:
+    namespace: kube-system
+    podLabels:
+      app.kubernetes.io/name: traefik   # k3s-bundled Traefik
+  dns:
+    namespace: kube-system
+    podLabels:
+      k8s-app: kube-dns
+
 # /tmp is the only writable path (root filesystem is read-only); uploads are <= 10 MiB.
 tmpSizeLimit: 256Mi
 

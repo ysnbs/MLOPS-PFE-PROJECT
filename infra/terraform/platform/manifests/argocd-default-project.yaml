@@ -1,0 +1,18 @@
+# The built-in "default" AppProject, locked down so nothing can be deployed through it: no
+# source repo, no destination, no cluster-scoped kind, every namespaced kind blacklisted.
+# Argo CD creates it (wide open: '*' everywhere) at startup. Applied by argocd.tf with
+# `kubectl apply --server-side --force-conflicts`: the lists are atomic, so the explicit empty
+# lists replace Argo CD's '*' entries (a client-side or Helm apply would leave them in place).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+spec:
+  description: Locked down; use the fireguard project.
+  sourceRepos: []
+  destinations: []
+  clusterResourceWhitelist: []
+  namespaceResourceBlacklist:
+    - group: "*"
+      kind: "*"

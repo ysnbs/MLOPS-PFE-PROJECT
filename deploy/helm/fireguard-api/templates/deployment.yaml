@@ -22,6 +22,10 @@ spec:
       annotations:
         fireguard.io/model-version: {{ include "fireguard-api.modelVersion" . | quote }}
         fireguard.io/image-tag: {{ .Values.image.tag | quote }}
+        {{- if .Values.apiKey.sealed }}
+        # A re-sealed (rotated) key rolls the pods: the API reads the key file at startup.
+        fireguard.io/api-key-checksum: {{ .Values.apiKey.sealed | sha256sum | trunc 16 | quote }}
+        {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -47,6 +51,11 @@ spec:
           env:
             - name: FIREGUARD_TORCH_THREADS
               value: {{ include "fireguard-api.torchThreads" . | quote }}
+            {{- if .Values.apiKey.sealed }}
+            # A file, not the key itself: invisible in `kubectl describe` and env dumps.
+            - name: FIREGUARD_API_KEY_FILE
+              value: {{ printf "%s/api-key" .Values.apiKey.mountPath | quote }}
+            {{- end }}
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001
@@ -56,6 +65,11 @@ spec:
               drop: ["ALL"]
             seccompProfile:
               type: RuntimeDefault
+          # Keep serving while the ingress drops this endpoint (otherwise 502s during a rollout).
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ .Values.preStopSleepSeconds }}
           startupProbe:
             httpGet: { path: /health, port: http }
             initialDelaySeconds: {{ .Values.probes.startup.initialDelaySeconds }}
@@ -77,10 +91,27 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.apiKey.sealed }}
+            - name: api-key
+              mountPath: {{ .Values.apiKey.mountPath }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.tmpSizeLimit }}
+        {{- if .Values.apiKey.sealed }}
+        # Secret created by the sealed-secrets controller from the SealedSecret of this chart.
+        # 0400; with fsGroup the kubelet makes it root:10001 and adds group read, so the file is
+        # effectively 0440: readable by the API user (uid/gid 10001), nobody else (verified).
+        - name: api-key
+          secret:
+            secretName: {{ .Values.apiKey.secretName }}
+            defaultMode: 0400
+            items:
+              - key: api-key
+                path: api-key
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

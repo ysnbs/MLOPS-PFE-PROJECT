@@ -8,6 +8,17 @@ configs:
     timeout.reconciliation: 60s
     timeout.reconciliation.jitter: 10s
     admin.enabled: true
+    # Local account that may only view and sync the fireguard project's apps (no password until
+    # `argocd account update-password --account deployer`; see infra/README.md).
+    accounts.deployer: login
+  # Least privilege: any authenticated user without an explicit role is read-only
+  # (admin keeps role:admin through the built-in policy).
+  rbac:
+    policy.default: role:readonly
+    policy.csv: |
+      p, role:fireguard-deployer, applications, get, fireguard/*, allow
+      p, role:fireguard-deployer, applications, sync, fireguard/*, allow
+      g, deployer, role:fireguard-deployer
 
 # Not needed locally: SSO, notifications, ApplicationSets.
 dex:
@@ -34,3 +45,8 @@ redis:
   resources:
     requests: { cpu: 25m, memory: 32Mi }
     limits: { cpu: 250m, memory: 128Mi }
+# Pre-install hook Job that generates the redis password.
+redisSecretInit:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 100m, memory: 64Mi }
