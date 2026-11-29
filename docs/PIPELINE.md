@@ -31,9 +31,13 @@ Stage by stage: `python main.py validate-data | train | evaluate | gate | regist
 Quick experiment without touching `config/config.yaml`:
 
 ```powershell
-dvc exp run -S training.epochs=1 -S training.fraction=0.05   # ~5 min, will fail the gate
+dvc exp run -S training.epochs=1   # ~10 min, will fail the gate
 dvc exp show
 ```
+
+Do not shrink the data with `training.fraction`: Ultralytics keeps the first N
+files, and the dataset is stored in class-ordered blocks, so a small fraction
+trains on background images only.
 
 ## Quality gate
 
@@ -41,7 +45,7 @@ dvc exp show
 `gate=passed|failed` and exits with code 1 when any check fails, which stops
 `dvc repro` and the CI job before registration. `register` refuses to run
 unless `reports/gate.json` passed and the weights still match its checksum.
-See `docs/USE_CASE.md` for the thresholds and why.
+Thresholds: `gates:` in `config/config.yaml`; why each gate exists: `docs/USE_CASE.md`.
 
 A model becomes the reference for regression checks when promoted:
 
@@ -72,21 +76,42 @@ metrics match, while a different GPU or CUDA version can shift them slightly
 
 ```powershell
 # edit/add files under data/fireguard, then
-python main.py clean-labels        # clip boxes to the image, drop 0x0 boxes
+python main.py clean-labels        # clip boxes, drop zero-size/malformed rows
 dvc add data/fireguard
 git add data/fireguard.dvc
 ```
 
-If the test split changed on purpose: `python main.py freeze-test-set` and
-commit `contracts/test_set_manifest.json`. Otherwise `validate_data` fails.
+If the test split changed on purpose, re-freeze it and commit the manifest
+together with the data (otherwise `validate_data` fails):
 
-## CI: self-hosted GPU runner
+```powershell
+python main.py freeze-test-set      # rewrites contracts/test_set_manifest.json
+git add contracts/test_set_manifest.json data/fireguard.dvc
+git commit -m "data: new frozen test set (reason...)"
+```
 
-`.github/workflows/ci.yml` runs the unit tests on GitHub-hosted machines for
-every push and PR. `.github/workflows/ml-pipeline.yml` runs the full pipeline
-on this PC for pushes to `main` touching data, code or config, and on manual
-dispatch. It pulls data, runs `dvc repro`, registers the model if the gate
-passed, pushes DVC outputs and commits `dvc.lock` + `reports/` back.
+Metrics from before and after such a commit are not comparable; say so in the
+commit message.
+
+## CI: branch flow and self-hosted GPU runner
+
+Work happens on the `yassine` branch; `main` only receives reviewed merges.
+
+| Event | Workflow | What happens |
+|---|---|---|
+| any push / PR | `ci.yml` (GitHub cloud) | unit tests |
+| push to `yassine` | `ml-pipeline.yml` (this PC) | `dvc pull`, `dvc repro` (validate, train, evaluate, gate), `dvc push`, commit `dvc.lock` + `reports/` back to the branch, publish plots to the `ml-reports` branch, set the `quality-gate` status, post/update the report comment on the open PR |
+| PR `yassine` -> `main` opened | `pr-report.yml` (GitHub cloud) | posts the report already committed in `reports/pr_report.md` |
+| merge into `main` | `ml-pipeline.yml` (this PC) | `dvc repro` (re-checks the gate against the current champion, no retraining) then `python main.py register` -> `@candidate` |
+
+The PR comment shows the verdict, every gate check with its threshold, latency,
+`dvc metrics diff` / `dvc params diff` against `main`, and the training and
+test-set plots. A rejected model sets `quality-gate` to failure, which blocks
+the merge once branch protection is on (step 6 below). Promotion to
+`@champion` stays manual (`python main.py promote N`), see "Quality gate".
+
+Latency is measured on the runner's CPU: keep the laptop **on mains power**,
+on battery Windows throttles the CPU and p95 can grow ~4x.
 
 One-time setup:
 
@@ -101,6 +126,10 @@ One-time setup:
 4. Run `.\scripts\setup_mlops.ps1` once to create the shared venv in
    `C:\mlops\venv`.
 5. Keep `.\scripts\start_mlflow.ps1` running whenever the pipeline may run.
+6. Branch protection: GitHub -> Settings -> Branches -> *Add rule* for `main`:
+   require a pull request before merging, and require the status check
+   `quality-gate` (it appears in the list after the first `yassine` run).
+   Leave the `ml-reports` branch unprotected (CI writes plots to it).
 
 A full 80-epoch training takes about 11 hours on the RTX 3050 laptop GPU; the
 job timeout is 24 h and only one pipeline runs at a time.

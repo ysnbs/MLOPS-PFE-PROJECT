@@ -6,32 +6,26 @@ so what is registered is provably the file that was evaluated.
 """
 
 import tempfile
-from pathlib import Path
 from typing import Any
 
-from .config import resolve_path
-from .utils import read_json, sha256_file
-
-CANDIDATE = Path("models/candidate")
+from .paths import CANDIDATE_DIR, GATE_REPORT
+from .tracking import registry_client
+from .utils import load_card, read_json, sha256_file
 
 
 def register_candidate(config: dict[str, Any]) -> str:
-    from mlflow import MlflowClient
     from mlflow.artifacts import download_artifacts
     from mlflow.exceptions import MlflowException
 
-    from .tracking import connect
-
-    gate = read_json(resolve_path("reports/gate.json"))
-    card = read_json(resolve_path(CANDIDATE / "model_card.json"))
+    gate = read_json(GATE_REPORT)
+    card, weights = load_card(CANDIDATE_DIR)
     if not gate["passed"]:
         raise SystemExit("Refusing to register: quality gate did not pass.")
-    on_disk = sha256_file(resolve_path(CANDIDATE / "best.pt"))
+    on_disk = sha256_file(weights)
     if len({gate["sha256"], card["sha256"], on_disk}) != 1:
         raise SystemExit("Refusing to register: weights changed after the gate ran.")
 
-    connect(config)
-    client = MlflowClient()
+    client = registry_client(config)
     settings = config["mlflow"]
     name = settings["registered_model"]
     try:
@@ -51,12 +45,13 @@ def register_candidate(config: dict[str, Any]) -> str:
     tags = {
         "sha256": card["sha256"],
         "git_commit": card["git"]["commit"],
+        "operating_threshold": str(config["evaluation"]["confidence"]),
         **{f"gate.{k}": str(v) for k, v in gate["metrics"].items()},
     }
     version = client.create_model_version(name, source, run_id=run_id, tags=tags)
 
     with tempfile.TemporaryDirectory() as tmp:
-        local = download_artifacts(artifact_uri=f"{source}/best.pt", dst_path=tmp)
+        local = download_artifacts(artifact_uri=f"{source}/{card['weights']}", dst_path=tmp)
         downloaded = sha256_file(local)
     if downloaded != card["sha256"]:
         client.delete_model_version(name, version.version)
@@ -69,13 +64,8 @@ def register_candidate(config: dict[str, Any]) -> str:
 
 def promote(config: dict[str, Any], version: str) -> None:
     """Point the champion alias at `version` (staging/prod promotion comes later)."""
-    from mlflow import MlflowClient
-
-    from .tracking import connect
-
-    connect(config)
     settings = config["mlflow"]
-    MlflowClient().set_registered_model_alias(
+    registry_client(config).set_registered_model_alias(
         settings["registered_model"], settings["champion_alias"], version
     )
     print(f"{settings['registered_model']} v{version} is now @{settings['champion_alias']}")

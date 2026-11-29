@@ -15,26 +15,31 @@ import os
 from pathlib import Path
 from typing import Any
 
-import yaml
+from .evaluate import flatten_eval
+from .paths import CANDIDATE_DIR, EVAL_REPORT, GATE_REPORT, LATENCY_REPORT
+from .utils import int_keys, load_card, read_json, sha256_file, write_json
 
-from .config import resolve_path
-from .utils import read_json, sha256_file, write_json
-
-CANDIDATE = Path("models/candidate")
+SKIP_CHAMPION_ENV = "FIREGUARD_SKIP_CHAMPION_CHECK"
+CONTRACT_SAMPLES = 3  # real labelled test images run through the contract check
 
 
 def _check(name: str, passed: bool, value: Any, threshold: Any, detail: str = "") -> dict:
-    return {"name": name, "passed": bool(passed), "value": value, "threshold": threshold,
-            "detail": detail}
+    return {
+        "name": name,
+        "passed": bool(passed),
+        "value": value,
+        "threshold": threshold,
+        "detail": detail,
+    }
 
 
 def gate_metrics(report: dict) -> dict[str, float]:
-    """Flatten an eval report into the metrics the gate compares."""
-    flat = {"map50": report["map50"]}
-    for name, values in report["classes"].items():
-        flat[f"{name}_recall"] = values["recall"]
-        flat[f"{name}_precision"] = values["precision"]
-    return flat
+    """The eval metrics the gate compares against the champion."""
+    return {
+        key: value
+        for key, value in flatten_eval(report).items()
+        if key == "map50" or key.endswith(("_recall", "_precision"))
+    }
 
 
 def evaluate_gates(
@@ -52,8 +57,14 @@ def evaluate_gates(
     for name, minimum in gates.get("min_precision", {}).items():
         value = classes.get(name, {}).get("precision", 0.0)
         checks.append(_check(f"precision.{name}", value >= minimum, round(value, 4), minimum))
-    checks.append(_check("map50", eval_report["map50"] >= gates["min_map50"],
-                         round(eval_report["map50"], 4), gates["min_map50"]))
+    checks.append(
+        _check(
+            "map50",
+            eval_report["map50"] >= gates["min_map50"],
+            round(eval_report["map50"], 4),
+            gates["min_map50"],
+        )
+    )
 
     if champion:
         current = gate_metrics(eval_report)
@@ -61,27 +72,38 @@ def evaluate_gates(
             if metric not in current:
                 continue
             floor = previous - gates["max_regression"]
-            checks.append(_check(f"regression.{metric}", current[metric] >= floor,
-                                 round(current[metric], 4), round(floor, 4),
-                                 f"champion {previous:.4f}"))
+            checks.append(
+                _check(
+                    f"regression.{metric}",
+                    current[metric] >= floor,
+                    round(current[metric], 4),
+                    round(floor, 4),
+                    f"champion {previous:.4f}",
+                )
+            )
 
     p95 = latency["p95_ms"]
-    checks.append(_check("latency.p95_ms", p95 <= gates["max_latency_p95_ms"],
-                         round(p95, 1), gates["max_latency_p95_ms"], latency["device"]))
+    checks.append(
+        _check(
+            "latency.p95_ms",
+            p95 <= gates["max_latency_p95_ms"],
+            round(p95, 1),
+            gates["max_latency_p95_ms"],
+            latency["device"],
+        )
+    )
     return checks
 
 
-def champion_metrics(config: dict[str, Any]) -> tuple[dict[str, float] | None, str]:
+def champion_metrics(config: dict[str, Any], skip: bool) -> tuple[dict[str, float] | None, str]:
     """Gate metrics of the model behind the champion alias, if there is one."""
-    if os.environ.get("FIREGUARD_SKIP_CHAMPION_CHECK") == "1":
-        return None, "skipped (FIREGUARD_SKIP_CHAMPION_CHECK=1)"
-    from mlflow import MlflowClient
+    if skip:
+        return None, f"skipped ({SKIP_CHAMPION_ENV}=1)"
     from mlflow.exceptions import MlflowException
 
-    from .tracking import connect
+    from .tracking import registry_client
 
-    connect(config)
-    client = MlflowClient()
+    client = registry_client(config)
     settings = config["mlflow"]
     try:
         version = client.get_model_version_by_alias(
@@ -97,35 +119,48 @@ def champion_metrics(config: dict[str, Any]) -> tuple[dict[str, float] | None, s
     return metrics or None, f"champion v{version.version}"
 
 
-def run_gate(config: dict[str, Any], report_path: str | Path) -> dict[str, Any]:
-    from .contract import check_model_contract
-    from .data_checks import check_label_lines
+def run_gate(
+    config: dict[str, Any],
+    report_path: str | Path = GATE_REPORT,
+    eval_report: str | Path = EVAL_REPORT,
+    latency_report: str | Path = LATENCY_REPORT,
+) -> dict[str, Any]:
+    from ultralytics import YOLO
 
-    candidate = resolve_path(CANDIDATE)
-    card = read_json(candidate / "model_card.json")
-    eval_report = read_json(resolve_path("reports/eval.json"))
-    latency = read_json(resolve_path("reports/latency.json"))
+    from .contract import check_model_contract, load_contract
+    from .data_checks import labelled_images
 
-    champion, champion_source = champion_metrics(config)
-    checks = evaluate_gates(config["gates"], eval_report, latency, champion)
+    skip = os.environ.get(SKIP_CHAMPION_ENV) == "1"
+    card, weights = load_card(CANDIDATE_DIR)
+    evaluation = read_json(eval_report)
+    latency = read_json(latency_report)
 
-    actual = sha256_file(candidate / card["weights"])
-    checks.append(_check("checksum.weights", actual == card["sha256"], actual[:12],
-                         card["sha256"][:12]))
+    champion, champion_source = champion_metrics(config, skip)
+    checks = evaluate_gates(config["gates"], evaluation, latency, champion)
 
-    contract = yaml.safe_load(resolve_path("contracts/model_contract.yaml").read_text())
-    split = config["evaluation"]["split"]
-    data_dir = resolve_path(config["data"]["dir"])
-    samples = []
-    for label in sorted((data_dir / "labels" / split).glob("*.txt")):
-        counts, _ = check_label_lines(label.read_text(encoding="utf-8"), 2)
-        if counts.get(1):
-            samples.append(data_dir / "images" / split / f"{label.stem}.jpg")
-        if len(samples) == 3:
-            break
-    compat = check_model_contract(candidate / card["weights"], contract, samples)
-    checks.append(_check("contract.io", compat["passed"], compat["inputs_checked"], "all",
-                         "; ".join(compat["problems"][:5])))
+    actual = sha256_file(weights)
+    checks.append(
+        _check("checksum.weights", actual == card["sha256"], actual[:12], card["sha256"][:12])
+    )
+
+    # Real frames of the primary safety class (first key of gates.min_recall, i.e. fire),
+    # so the contract check exercises the detection output path.
+    names = int_keys(config["data"]["class_names"])
+    primary = next(iter(config["gates"]["min_recall"]))
+    primary_id = next(class_id for class_id, name in names.items() if name == primary)
+    samples = labelled_images(
+        config["data"]["dir"], config["evaluation"]["split"], CONTRACT_SAMPLES, primary_id
+    )
+    compat = check_model_contract(YOLO(str(weights)), load_contract(), samples)
+    checks.append(
+        _check(
+            "contract.io",
+            compat["passed"],
+            compat["inputs_checked"],
+            "all",
+            "; ".join(compat["problems"][:5]),
+        )
+    )
 
     passed = all(check["passed"] for check in checks)
     report = {
@@ -133,16 +168,18 @@ def run_gate(config: dict[str, Any], report_path: str | Path) -> dict[str, Any]:
         "sha256": card["sha256"],
         "mlflow_run_id": card["mlflow_run_id"],
         "champion": champion_source,
-        "metrics": gate_metrics(eval_report),
+        "metrics": gate_metrics(evaluation),
         "checks": checks,
     }
     write_json(report_path, report)
-    _log(config, card["mlflow_run_id"], report)
+    _log(config, card["mlflow_run_id"], report, skip)
 
     for check in checks:
         status = "PASS" if check["passed"] else "FAIL"
-        print(f"[{status}] {check['name']}: {check['value']} (threshold {check['threshold']}) "
-              f"{check['detail']}")
+        print(
+            f"[{status}] {check['name']}: {check['value']} (threshold {check['threshold']}) "
+            f"{check['detail']}"
+        )
     if not passed:
         failed = [check["name"] for check in checks if not check["passed"]]
         raise SystemExit(f"Quality gate FAILED: {', '.join(failed)}. Model rejected.")
@@ -150,11 +187,17 @@ def run_gate(config: dict[str, Any], report_path: str | Path) -> dict[str, Any]:
     return report
 
 
-def _log(config: dict[str, Any], run_id: str, report: dict) -> None:
-    if os.environ.get("FIREGUARD_SKIP_CHAMPION_CHECK") == "1":
-        return
+def _log(config: dict[str, Any], run_id: str, report: dict, skip: bool) -> None:
+    """Tag the training run with the verdict. Tolerates a missing MLflow only when skipping."""
     import mlflow
 
-    with mlflow.start_run(run_id=run_id):
-        mlflow.set_tag("gate", "passed" if report["passed"] else "failed")
-        mlflow.log_dict(report, "gate/gate.json")
+    from .tracking import resume_run
+
+    try:
+        with resume_run(config, run_id):
+            mlflow.set_tag("gate", "passed" if report["passed"] else "failed")
+            mlflow.log_dict(report, "gate/gate.json")
+    except Exception as error:
+        if not skip:
+            raise
+        print(f"Warning: gate result not logged to MLflow ({error})")

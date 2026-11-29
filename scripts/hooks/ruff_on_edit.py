@@ -26,15 +26,17 @@ def main() -> None:
         subprocess.run([RUFF, *args, "--quiet", target], cwd=ROOT, capture_output=True, check=False)
     left = subprocess.run(
         [RUFF, "check", "--output-format", "concise", target],
-        cwd=ROOT, capture_output=True, text=True, check=False,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if left.returncode:
-        print(json.dumps({
-            "hookSpecificOutput": {
-                "hookEventName": "PostToolUse",
-                "additionalContext": f"ruff issues left in {target.name}:\n{left.stdout.strip()}",
-            }
-        }))
+        context = f"ruff issues left in {target.name}:\n{left.stdout.strip()}"
+        output = {
+            "hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}
+        }
+        print(json.dumps(output))
 
 
 if __name__ == "__main__":

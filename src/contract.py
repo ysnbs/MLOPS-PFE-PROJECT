@@ -4,6 +4,15 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import yaml
+
+from .paths import CONTRACT
+from .utils import int_keys
+
+
+def load_contract(path: str | Path = CONTRACT) -> dict[str, Any]:
+    """The model I/O contract (task, class names, imgsz, input/output rules)."""
+    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
 
 
 def check_detections(result: Any, width: int, height: int, contract: dict) -> list[str]:
@@ -22,7 +31,7 @@ def check_detections(result: Any, width: int, height: int, contract: dict) -> li
         problems.append("xyxy/conf/cls lengths differ")
     if ((conf < 0) | (conf > 1)).any():
         problems.append("confidence outside [0, 1]")
-    allowed = {int(k) for k in contract["class_names"]}
+    allowed = set(int_keys(contract["class_names"]))
     if not {int(c) for c in cls} <= allowed:
         problems.append(f"unknown class ids {sorted({int(c) for c in cls} - allowed)}")
     tol = contract["output"]["box_tolerance_px"]
@@ -39,18 +48,16 @@ def check_detections(result: Any, width: int, height: int, contract: dict) -> li
 
 
 def check_model_contract(
-    weights: str | Path, contract: dict[str, Any], sample_images: list[Path]
+    model: Any, contract: dict[str, Any], sample_images: list[Path]
 ) -> dict[str, Any]:
-    """Load the model and verify task, classes and I/O on synthetic and real images."""
+    """Verify a loaded YOLO model's task, classes and I/O on synthetic and real images."""
     from PIL import Image
-    from ultralytics import YOLO
 
-    model = YOLO(str(weights))
     problems = []
     if model.task != contract["task"]:
         problems.append(f"task {model.task!r} != {contract['task']!r}")
-    names = {int(k): v for k, v in model.names.items()}
-    expected = {int(k): v for k, v in contract["class_names"].items()}
+    names = int_keys(model.names)
+    expected = int_keys(contract["class_names"])
     if names != expected:
         problems.append(f"class names {names} != {expected}")
 

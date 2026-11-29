@@ -32,9 +32,9 @@
     {
       "detail": "cpu",
       "name": "latency.p95_ms",
-      "passed": true,
+      "passed": false,
       "threshold": 250,
-      "value": 156.9
+      "value": 485.5
     },
     {
       "detail": "",

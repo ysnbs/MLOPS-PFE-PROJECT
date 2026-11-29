@@ -14,17 +14,18 @@ from pathlib import Path
 from typing import Any
 
 from .config import ROOT_DIR, resolve_path
+from .paths import CANDIDATE_DIR, MODEL_CARD, TRAIN_PLOTS, TRAIN_REPORT
 from .tracking import connect, disable_ultralytics_mlflow
-from .utils import dvc_hashes, git_info, sha256_file, write_json
+from .utils import collect_plots, dvc_hashes, git_info, int_keys, sha256_file, write_json
 
-CANDIDATE_DIR = Path("models/candidate")
+TRAINING_PLOTS = ("results.png", "confusion_matrix_normalized.png", "labels.jpg")
 
 
 def _clean(name: str) -> str:
     return name.replace("(B)", "").replace(":", "_")
 
 
-def train_model(config: dict[str, Any], report_path: str | Path) -> Path:
+def train_model(config: dict[str, Any], report_path: str | Path = TRAIN_REPORT) -> Path:
     import mlflow
     import torch
     import ultralytics
@@ -82,23 +83,23 @@ def train_model(config: dict[str, Any], report_path: str | Path) -> Path:
         )
 
         save_dir = Path(model.trainer.save_dir)
-        best = save_dir / "weights" / "best.pt"
-        candidate = resolve_path(CANDIDATE_DIR)
+        best = Path(model.trainer.best)
+        candidate = CANDIDATE_DIR
         if candidate.exists():
             shutil.rmtree(candidate)
         candidate.mkdir(parents=True)
-        weights = candidate / "best.pt"
+        weights = candidate / best.name
         shutil.copy2(best, weights)
 
         final = {_clean(k): float(v) for k, v in model.trainer.metrics.items()}
         card = {
-            "weights": "best.pt",
+            "weights": weights.name,
             "sha256": sha256_file(weights),
             "size_bytes": weights.stat().st_size,
             "mlflow_run_id": run.info.run_id,
             "git": git,
             "inputs": inputs,
-            "class_names": {int(k): v for k, v in YOLO(str(weights)).names.items()},
+            "class_names": int_keys(model.names),
             "imgsz": training_config["imgsz"],
             "task": "detect",
             "versions": {
@@ -108,13 +109,12 @@ def train_model(config: dict[str, Any], report_path: str | Path) -> Path:
             },
             "val_metrics": final,
         }
-        write_json(candidate / "model_card.json", card)
+        write_json(candidate / MODEL_CARD, card)
         write_json(report_path, final)
 
         mlflow.log_artifacts(str(candidate), "model")
-        for plot in ("results.png", "confusion_matrix.png", "PR_curve.png", "results.csv"):
-            if (save_dir / plot).exists():
-                mlflow.log_artifact(str(save_dir / plot), "training")
+        plots = collect_plots(save_dir, TRAINING_PLOTS, TRAIN_PLOTS)
+        mlflow.log_artifacts(str(plots), "training")
         mlflow.set_tag("sha256", card["sha256"])
 
     print(f"Candidate model: {weights.relative_to(ROOT_DIR)} sha256={card['sha256']}")
