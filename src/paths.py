@@ -4,6 +4,7 @@ from .config import ROOT_DIR
 
 CANDIDATE_DIR = ROOT_DIR / "models" / "candidate"
 MODEL_CARD = "model_card.json"  # file name inside a model directory
+RELEASE = "release.json"  # file name inside an exported (servable) model directory
 
 REPORTS_DIR = ROOT_DIR / "reports"
 DATA_VALIDATION_REPORT = REPORTS_DIR / "data_validation.json"

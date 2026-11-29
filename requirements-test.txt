@@ -1,5 +1,0 @@
-# Minimal set for the unit tests on GitHub-hosted runners (no torch/GPU).
-numpy
-Pillow
-PyYAML
-pytest

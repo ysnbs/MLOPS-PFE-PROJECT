@@ -15,6 +15,7 @@ COMMANDS = {
     "register": "register a gated candidate in the MLflow registry",
     "promote": "point the champion alias at registered VERSION",
     "infer": "run the candidate (or --weights) on --source",
+    "export-model": "copy a registered model (--ref champion|candidate|N|local) to build/model",
 }
 
 
@@ -29,6 +30,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH))
     parser.add_argument("--source", help="Image, directory, or video for inference")
     parser.add_argument("--weights", help="Weights for evaluate/infer (default: candidate)")
+    parser.add_argument("--ref", default="champion", help="Model for export-model")
     return parser.parse_args()
 
 
@@ -88,6 +90,11 @@ def main() -> None:
         from src.inference import run_inference
 
         run_inference(config, args.source, args.weights)
+    elif args.command == "export-model":
+        from src.release import export_model
+
+        release = export_model(config, args.ref)
+        print(release["version"])
 
 
 if __name__ == "__main__":

@@ -133,3 +133,54 @@ One-time setup:
 
 A full 80-epoch training takes about 11 hours on the RTX 3050 laptop GPU; the
 job timeout is 24 h and only one pipeline runs at a time.
+
+## Serving image (FastAPI in Docker)
+
+`serving/` is a FastAPI app (`uvicorn --factory serving.app:create_app`, port 8000):
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | liveness, always 200 |
+| `GET /ready` | 200 once the model is loaded, its sha256 matches `release.json` and the model card, and the contract self-test passed; otherwise 503 with the problems |
+| `GET /metadata` | model version, sha256, MLflow run, git commit, classes, alert threshold |
+| `POST /predict` | multipart `file` (JPEG/PNG/WEBP/BMP, max 10 MiB / 40 MP): boxes + `alert` (any box at or above the registered `operating_threshold`). 413 too large, 415 not an image, 400 corrupt, 503 not ready |
+
+Settings (env): `FIREGUARD_MODEL_DIR` (/opt/model), `FIREGUARD_CONTRACT`,
+`FIREGUARD_MAX_UPLOAD_BYTES`, `FIREGUARD_MAX_PIXELS`, `FIREGUARD_TORCH_THREADS` (2).
+
+The model is **baked into the image** and the tag is the registry version:
+
+```powershell
+.\scripts\build_image.ps1 -Ref champion   # or candidate | <N> | local (-> tag "dev")
+```
+
+It runs `python main.py export-model --ref ...` (downloads the version from
+MLflow and checks the weights' sha256 against the registry tag and the model
+card), builds `fireguard-api:v<N>` (`docker build --target model`), scans it with
+Trivy, and smoke-tests it read-only (`--read-only --tmpfs /tmp`). Any failure
+deletes the tag. Version tags are immutable: rebuilding an existing `v<N>` is
+refused; only `dev` can be overwritten.
+
+The `base` target (no model) is what `container.yml` builds and scans on every
+push/PR; `/ready` is 503 there by design.
+
+## Dependency locks
+
+| File | For | How |
+|---|---|---|
+| `requirements/serving.txt` | the Docker image (Linux, CPU torch, headless OpenCV) | `uv pip compile` with `--generate-hashes`; installed with `--require-hashes --no-deps` |
+| `requirements/test.txt` | unit tests in cloud CI (no torch) | same, `--universal` |
+| `requirements.lock` | the training venv (Windows, CUDA torch) | `pip freeze` |
+
+Regenerate the hashed locks with `.\scripts\lock_deps.ps1` after editing a
+`requirements/*.in` file; `tests/test_locks.py` checks they stay CPU-only and fully hashed.
+The base image is pinned by digest in the `Dockerfile`; bump the digest
+deliberately (and re-run Trivy) rather than using a moving tag.
+
+## Trivy policy
+
+Trivy runs on the image (`--scanners vuln`), the Dockerfile (`config`) and the
+locks (`fs`), failing on **HIGH/CRITICAL vulnerabilities that have a fix**. The
+fix is always to bump the pin or the base digest. Only when no fix exists or the
+code path is unreachable may an entry go in `.trivyignore.yaml`, with an `id`, a
+`statement` explaining why, and an `expired_at` at most 90 days ahead.
