@@ -1,0 +1,36 @@
+# Minimal local Argo CD. UI/API: kubectl port-forward svc/argocd-server -n argocd 8081:443
+# then http://localhost:8081 (server runs without TLS: local use only, behind port-forward).
+configs:
+  params:
+    server.insecure: true
+  cm:
+    # Poll Git every ~60 s (no webhook reaches a laptop cluster).
+    timeout.reconciliation: 60s
+    timeout.reconciliation.jitter: 10s
+    admin.enabled: true
+
+# Not needed locally: SSO, notifications, ApplicationSets.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
+
+# Laptop-sized requests; limits keep a runaway component from starving the API pods.
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1Gi }
+server:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: "1", memory: 512Mi }
+redis:
+  resources:
+    requests: { cpu: 25m, memory: 32Mi }
+    limits: { cpu: 250m, memory: 128Mi }

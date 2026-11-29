@@ -1,0 +1,32 @@
+# Project for the FireGuard API: one source repo, two namespaces, only the kinds the chart renders.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: fireguard
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"   # before the Applications that reference it
+spec:
+  description: FireGuard API (staging, prod)
+  sourceRepos:
+    - https://github.com/ysnbs/MLOPS-PFE-PROJECT.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: staging
+    - server: https://kubernetes.default.svc
+      namespace: prod
+  # No cluster-scoped resources: namespaces, quotas and limits are owned by Terraform.
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: policy
+      kind: PodDisruptionBudget
+  orphanedResources:
+    warn: true

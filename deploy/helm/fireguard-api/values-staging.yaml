@@ -1,0 +1,9 @@
+# Staging: every release lands here first (scripts/release.ps1 -Env staging -Tag vN).
+replicaCount: 1
+
+image:
+  repository: fireguard-registry:5005/fireguard-api
+  tag: dev  # set by scripts/release.ps1; do not edit by hand
+
+ingress:
+  host: staging.fireguard.localhost

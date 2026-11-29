@@ -1,0 +1,9 @@
+# Prod: only a tag that is live and smoke-tested in staging (scripts/release.ps1 -Env prod -Tag vN).
+replicaCount: 2
+
+image:
+  repository: fireguard-registry:5005/fireguard-api
+  tag: dev  # set by scripts/release.ps1; do not edit by hand
+
+ingress:
+  host: fireguard.localhost

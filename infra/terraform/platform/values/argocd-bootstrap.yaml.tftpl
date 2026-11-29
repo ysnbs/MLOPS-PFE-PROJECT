@@ -1,0 +1,32 @@
+projects:
+  fireguard-bootstrap:
+    namespace: argocd
+    description: Root app-of-apps; may only manage Argo CD objects in the argocd namespace.
+    sourceRepos:
+      - ${repo_url}
+    destinations:
+      - server: https://kubernetes.default.svc
+        namespace: argocd
+    clusterResourceWhitelist: []
+    namespaceResourceWhitelist:
+      - group: argoproj.io
+        kind: AppProject
+      - group: argoproj.io
+        kind: Application
+
+applications:
+  fireguard-root:
+    namespace: argocd
+    project: fireguard-bootstrap
+    source:
+      repoURL: ${repo_url}
+      targetRevision: ${target_revision}
+      path: deploy/argocd/apps
+    destination:
+      server: https://kubernetes.default.svc
+      namespace: argocd
+    syncPolicy:
+      automated:
+        prune: true
+        selfHeal: true
+    revisionHistoryLimit: 10

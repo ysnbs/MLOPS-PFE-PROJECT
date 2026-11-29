@@ -1,0 +1,33 @@
+# Local FireGuard cluster (k3d = k3s in Docker). Driven by infra/terraform/cluster.
+#   k3d cluster create --config infra/k3d/cluster.yaml   (what Terraform runs)
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: fireguard
+servers: 1
+agents: 1
+image: rancher/k3s:v1.35.5-k3s1   # pinned; the default of k3d 5.9.0
+kubeAPI:
+  hostIP: "127.0.0.1"   # API only on loopback, fixed port so the kubeconfig is stable
+  hostPort: "6550"
+ports:
+  # Traefik (bundled with k3s) behind the k3d load balancer: http://localhost:8080
+  - port: 8080:80
+    nodeFilters:
+      - loadbalancer
+registries:
+  create:
+    # Created from the config file, the name is used as is (no "k3d-" prefix): container and
+    # DNS name "fireguard-registry" on the cluster network. Host side: localhost:5005
+    # (docker push). Node side: fireguard-registry:5005 (k3d writes the containerd mirror
+    # fireguard-registry:5005 -> http://fireguard-registry:5000 into registries.yaml).
+    name: fireguard-registry
+    host: "127.0.0.1"
+    hostPort: "5005"
+options:
+  k3d:
+    wait: true
+    timeout: "300s"
+  kubeconfig:
+    updateDefaultKubeconfig: true   # also merge into ~/.kube/config as context k3d-fireguard
+    switchCurrentContext: true

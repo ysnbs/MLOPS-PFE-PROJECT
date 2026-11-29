@@ -1,0 +1,13 @@
+FireGuard API {{ .Values.image.tag }} (model version {{ include "fireguard-api.modelVersion" . }}) in namespace {{ .Release.Namespace }}.
+
+Wait for it:
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "fireguard-api.fullname" . }}
+{{- if .Values.ingress.enabled }}
+
+Through the k3d Traefik ingress (host port 8080):
+  curl.exe -H "Host: {{ .Values.ingress.host }}" http://localhost:8080/ready
+  browser: http://{{ .Values.ingress.host }}:8080/docs
+{{- end }}
+
+Without the ingress:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "fireguard-api.fullname" . }} 8000:{{ .Values.service.port }}

@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fireguard-prod
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: fireguard
+    env: prod
+spec:
+  project: fireguard
+  source:
+    repoURL: https://github.com/ysnbs/MLOPS-PFE-PROJECT.git
+    targetRevision: main
+    path: deploy/helm/fireguard-api
+    helm:
+      releaseName: fireguard-api
+      valueFiles:
+        - values-prod.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: prod
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+  revisionHistoryLimit: 10

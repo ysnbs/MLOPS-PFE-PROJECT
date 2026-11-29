@@ -1,0 +1,9 @@
+# Terraform working state: local only (the stacks use the local backend)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+# Kubeconfig written by the cluster stack (contains the cluster admin key)
+kubeconfig*.yaml
+*.kubeconfig

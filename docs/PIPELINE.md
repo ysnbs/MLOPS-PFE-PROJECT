@@ -184,3 +184,35 @@ locks (`fs`), failing on **HIGH/CRITICAL vulnerabilities that have a fix**. The
 fix is always to bump the pin or the base digest. Only when no fix exists or the
 code path is unreachable may an entry go in `.trivyignore.yaml`, with an `id`, a
 `statement` explaining why, and an `expired_at` at most 90 days ahead.
+
+## Local cluster and GitOps deployment
+
+Details: [infra/README.md](../infra/README.md) (Terraform, k3d, Argo CD) and
+[deploy/README.md](../deploy/README.md) (Helm chart, release, rollback).
+
+```powershell
+.\scripts\cluster.ps1 up       # k3d cluster + registry (localhost:5005), staging/prod/argocd namespaces, Argo CD
+.\scripts\cluster.ps1 status   # nodes, namespaces, Argo CD applications
+.\scripts\cluster.ps1 down     # destroy everything (frees ~2 GB RAM)
+```
+
+Argo CD watches `main`: `deploy/argocd/apps` (app-of-apps) defines
+`fireguard-staging` and `fireguard-prod`, each rendering
+`deploy/helm/fireguard-api` with `values-<env>.yaml`. The image tag in that file
+**is** what runs in the environment, so every deployment is a Git change:
+
+1. `.\scripts\build_image.ps1 -Ref champion` -> `fireguard-api:vN` (exported, Trivy-scanned, smoke-tested)
+2. `.\scripts\publish_image.ps1 -Tag vN` -> pushed to the cluster registry (existing `vN` tags are never overwritten)
+3. `.\scripts\release.ps1 -Env staging -Tag vN` -> edits `values-staging.yaml`; commit it on `yassine`, PR, merge
+4. Argo CD syncs staging; `.\scripts\smoke_test_env.ps1 -Env staging` must pass
+5. `.\scripts\release.ps1 -Env prod -Tag vN` (refused unless staging runs `vN` and its smoke test passes) -> PR, merge
+6. `.\scripts\smoke_test_env.ps1 -Env prod`
+
+**Rollback** = `git revert <release commit>` through a PR: Argo CD syncs the
+previous tag back. `release.ps1` prints this command for the commit it
+prepares. `argocd app rollback` is not used because auto-sync would immediately
+re-apply what is in Git.
+
+Argo CD UI: `kubectl port-forward svc/argocd-server -n argocd 8081:443`, then
+http://localhost:8081 (user `admin`, password from the
+`argocd_admin_password_command` Terraform output).

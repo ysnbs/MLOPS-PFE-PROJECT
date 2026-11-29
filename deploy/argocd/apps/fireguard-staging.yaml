@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fireguard-staging
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: fireguard
+    env: staging
+spec:
+  project: fireguard
+  source:
+    repoURL: https://github.com/ysnbs/MLOPS-PFE-PROJECT.git
+    targetRevision: main
+    path: deploy/helm/fireguard-api
+    helm:
+      releaseName: fireguard-api
+      valueFiles:
+        - values-staging.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: staging
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+  revisionHistoryLimit: 10

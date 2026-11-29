@@ -1,0 +1,53 @@
+# Safe defaults. Per-environment overrides: values-staging.yaml, values-prod.yaml.
+replicaCount: 1
+
+image:
+  # In-cluster name of the k3d registry (host side: localhost:5005).
+  repository: fireguard-registry:5005/fireguard-api
+  # v<N> = MLflow registry version of fireguard-detector, or dev. Tags are immutable (vN).
+  tag: dev
+  pullPolicy: IfNotPresent
+
+service:
+  port: 80
+
+ingress:
+  enabled: true
+  className: traefik
+  host: fireguard.localhost
+
+# Sized for a CPU YOLO API. The torch thread count follows limits.cpu (see torchThreads).
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+
+# Leave empty to derive FIREGUARD_TORCH_THREADS from resources.limits.cpu (floor, min 1).
+torchThreads: ""
+
+# The model loads before uvicorn listens: the startup probe allows up to
+# initialDelaySeconds + failureThreshold * periodSeconds = 10 + 30*5 = 160 s.
+probes:
+  startup:
+    initialDelaySeconds: 10
+    periodSeconds: 5
+    failureThreshold: 30
+  readiness:
+    initialDelaySeconds: 20
+    periodSeconds: 10
+    failureThreshold: 3
+  liveness:
+    periodSeconds: 20
+    failureThreshold: 3
+
+# /tmp is the only writable path (root filesystem is read-only); uploads are <= 10 MiB.
+tmpSizeLimit: 256Mi
+
+podAnnotations: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

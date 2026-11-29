@@ -1,0 +1,8 @@
+apiVersion: v2
+name: fireguard-api
+description: FireGuard fire/smoke detection API (YOLO on CPU, model baked into the image)
+type: application
+version: 0.1.0
+# The deployed model version comes from image.tag in values-<env>.yaml; this is a placeholder.
+appVersion: "dev"
+kubeVersion: ">=1.29.0-0"
