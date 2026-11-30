@@ -39,6 +39,7 @@ WORKDIR /app
 # Only the modules serving/ imports (src/__init__ config paths utils contract release tracking).
 COPY src/__init__.py src/config.py src/paths.py src/utils.py src/contract.py src/
 COPY serving/*.py serving/
+COPY serving/static/ serving/static/
 COPY contracts/model_contract.yaml contracts/
 USER 10001:10001
 EXPOSE 8000

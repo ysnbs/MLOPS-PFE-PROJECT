@@ -131,8 +131,47 @@ One-time setup:
    `quality-gate` (it appears in the list after the first `yassine` run).
    Leave the `ml-reports` branch unprotected (CI writes plots to it).
 
-A full 80-epoch training takes about 11 hours on the RTX 3050 laptop GPU; the
-job timeout is 24 h and only one pipeline runs at a time.
+A full 80-epoch training takes about 21 hours on the RTX 3050 laptop GPU
+(~15 min per epoch with `model.workers: 0`); the job timeout is 24 h and only
+one pipeline runs at a time. Keep the laptop on the charger and sleep disabled.
+
+## Hyperparameter tuning (Optuna)
+
+```powershell
+python main.py tune                       # config tuning: (20 trials x 10 epochs, ~8 h)
+python main.py tune --trials 2 --epochs 1 --study smoke   # quick check only
+python main.py tune --trials 0            # rewrite reports/tuning.json from the stored study
+```
+
+- Searches the `tuning.space` hyperparameters on a **seeded stratified sample**
+  (`train_fraction` / `val_fraction`, per class group fire/smoke/both/background)
+  of train and val. The test split is never read. Ultralytics `fraction` is not
+  used (it would take a class-ordered prefix).
+- Objective: `tuning.objective` weights over fire recall, smoke recall (at
+  `evaluation.confidence`, as the gate measures them) and mAP50 on the val subset.
+  Trial 0 is the current `training:` values (baseline); weak trials are pruned
+  by a median pruner.
+- The study lives in `tuning.storage` (SQLite under `C:\mlops\optuna`,
+  `FIREGUARD_OPTUNA_STORAGE` overrides), so an interrupted run resumes with the
+  same command. A study refuses to resume if the training base, search space or
+  subset settings changed (fingerprint): use a new `--study` name.
+- MLflow experiment `fireguard-tuning`: one parent run, one nested run per trial.
+- Output `reports/tuning.json`: baseline, best params/metrics, parameter
+  importances (fANOVA) and the command to apply the best values.
+
+**Apply the result** with a full 80-epoch run (scores from 10-epoch subsets
+transfer imperfectly, so the gate decides):
+
+```powershell
+dvc exp run -S training.lr0=0.0011 -S ++training.cls=0.9 ...   # copy apply_command
+```
+
+`++` is needed for keys not yet present under `training:` (weight_decay, cls,
+mixup). Tuning is deliberately **not a DVC stage**: it explores, with an external
+SQLite study, and must never change the pipeline by itself; the chosen values
+enter `training:` through a reviewed commit. Tuning also rewrites the
+Ultralytics label caches next to `labels/train` and `labels/val` (DVC-ignored);
+the next full training rescans them (~1 min).
 
 ## Serving image (FastAPI in Docker)
 
@@ -144,6 +183,19 @@ job timeout is 24 h and only one pipeline runs at a time.
 | `GET /ready` | 200 once the model is loaded, its sha256 matches `release.json` and the model card, and the contract self-test passed; otherwise 503 with the problems |
 | `GET /metadata` | model version, sha256, MLflow run, git commit, classes, alert threshold, `auth_required` |
 | `POST /predict` | multipart `file` (JPEG/PNG/WEBP/BMP, max 10 MiB / 40 MP): boxes + `alert` (any box at or above the registered `operating_threshold`). 413 too large, 415 not an image, 400 corrupt, 503 not ready |
+| `GET /dashboard` | live camera page (static, no key needed to load it; it asks for the API key) |
+
+**Live dashboard:** open `/dashboard` (local: http://127.0.0.1:8000/dashboard;
+staging: http://staging.fireguard.localhost:8080/dashboard; prod:
+http://fireguard.localhost:8080/dashboard), enter the API key and press Start.
+The browser opens the webcam, sends one frame at a time (JPEG, long side ≤ 640)
+to `/predict`, and draws the boxes (fire red, smoke amber), the ALERT banner,
+model version, threshold, inference time, FPS and a log of recent alerts. An
+image upload works without a camera. The camera runs in the browser (the pod
+has none), which requires a secure context: `localhost`, `127.0.0.1` and
+`*.localhost` qualify; other hosts need HTTPS. The page is plain HTML/JS with no
+CDN, served with a strict Content-Security-Policy; the key stays in
+`sessionStorage`.
 
 Settings (env): `FIREGUARD_MODEL_DIR` (/opt/model), `FIREGUARD_CONTRACT`,
 `FIREGUARD_MAX_UPLOAD_BYTES`, `FIREGUARD_MAX_PIXELS`, `FIREGUARD_TORCH_THREADS` (2),

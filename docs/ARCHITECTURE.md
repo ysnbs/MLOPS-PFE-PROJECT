@@ -94,6 +94,7 @@ fire_detect_model/
 │   ├── gates.py                 ÉTAPE gate : décision accepter/rejeter le modèle
 │   ├── registry.py              register (→ @candidate) et promote (→ @champion) dans MLflow
 │   ├── release.py               export-model : registry MLflow → build/model (+ release.json)
+│   ├── tuning.py                tune : recherche Optuna sur un sous-ensemble stratifié train/val
 │   ├── inference.py             infer : prédiction en ligne de commande
 │   └── pr_report.py             CI : rapport de PR, images, statut `quality-gate`
 │
@@ -101,7 +102,8 @@ fire_detect_model/
 │   ├── settings.py              Paramètres lus depuis l'env (FIREGUARD_*), clé d'API
 │   ├── schemas.py               Schémas Pydantic des réponses (Detection, Metadata, Ready…)
 │   ├── model.py                 Chargement du modèle : vérif sha256 + auto-test du contrat
-│   └── app.py                   create_app() : /health, /ready, /metadata, /predict, auth X-API-Key
+│   ├── app.py                   create_app() : /health, /ready, /metadata, /predict, /dashboard, auth X-API-Key
+│   └── static/                  Dashboard caméra (HTML/CSS/JS sans CDN) : webcam → /predict → boîtes + alerte
 │
 ├── requirements/                VERROUS DE L'IMAGE ET DE LA CI (avec hash)
 │   ├── serving.in               Dépendances de l'API (torch CPU, opencv headless…)
@@ -116,6 +118,7 @@ fire_detect_model/
 │   ├── test_dvc_deps.py         dvc.yaml liste bien tous les src/*.py importés par chaque étape
 │   ├── test_pr_report.py        Rendu du commentaire de PR
 │   ├── test_release.py          Export d'un modèle + vérif sha256
+│   ├── test_tuning.py           Échantillon stratifié, sous-ensembles sans test, score, empreinte
 │   ├── test_serving.py          API : codes HTTP, auth, limites, refus des poids altérés
 │   ├── test_locks.py            Verrous : torch CPU, pas de nvidia, tout est hashé
 │   └── test_deploy.py           Chart Helm, Argo CD, NetworkPolicy, RBAC, secrets scellés
@@ -190,6 +193,7 @@ fire_detect_model/
 | `promote N` | `src/registry.py` | toi (décision de mise en prod) |
 | `export-model --ref …` | `src/release.py` | `scripts/build_image.ps1` |
 | `infer --source …` | `src/inference.py` | toi (test manuel) |
+| `tune [--trials --epochs --study]` | `src/tuning.py` | toi (la nuit, ~8 h ; hors DVC) |
 
 `src/pr_report.py` n'est pas dans `main.py` : la CI l'appelle directement
 (`python -m src.pr_report render|status|comment`).

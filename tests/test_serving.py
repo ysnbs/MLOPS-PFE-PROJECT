@@ -273,3 +273,41 @@ def test_settings_from_env_reads_key_file(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("FIREGUARD_API_KEY_FILE", str(key_file))
     settings = Settings.from_env()
     assert settings.api_key == API_KEY and API_KEY not in repr(settings)
+
+
+def test_dashboard_page_has_strict_csp(client: TestClient) -> None:
+    response = client.get("/dashboard")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    csp = response.headers["Content-Security-Policy"]
+    assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+    assert 'src="/static/dashboard.js"' in response.text
+    assert "<script>" not in response.text and "<style" not in response.text  # CSP: no inline
+
+
+@pytest.mark.parametrize(
+    ("path", "content_type"),
+    [("/static/dashboard.js", "text/javascript"), ("/static/dashboard.css", "text/css")],
+)
+def test_dashboard_assets_are_served(client: TestClient, path: str, content_type: str) -> None:
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(content_type)
+    assert "Content-Security-Policy" in response.headers
+
+
+def test_missing_asset_is_404(client: TestClient) -> None:
+    assert client.get("/static/nope.js").status_code == 404
+
+
+def test_dashboard_needs_no_key(auth_client: TestClient) -> None:
+    assert auth_client.get("/dashboard").status_code == 200
+    assert auth_client.get("/static/dashboard.js").status_code == 200
+    assert auth_client.get("/metadata").status_code == 401
+
+
+def test_api_routes_keep_their_headers(client: TestClient) -> None:
+    assert "Content-Security-Policy" not in client.get("/health").headers
+    assert "/dashboard" not in client.get("/openapi.json").json()["paths"]

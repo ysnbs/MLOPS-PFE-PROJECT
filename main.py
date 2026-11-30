@@ -16,6 +16,7 @@ COMMANDS = {
     "promote": "point the champion alias at registered VERSION",
     "infer": "run the candidate (or --weights) on --source",
     "export-model": "copy a registered model (--ref champion|candidate|N|local) to build/model",
+    "tune": "Optuna hyperparameter search on a train/val subset (--trials, --epochs, --study)",
 }
 
 
@@ -31,6 +32,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--source", help="Image, directory, or video for inference")
     parser.add_argument("--weights", help="Weights for evaluate/infer (default: candidate)")
     parser.add_argument("--ref", default="champion", help="Model for export-model")
+    parser.add_argument("--trials", type=int, help="tune: number of trials (default: config)")
+    parser.add_argument("--epochs", type=int, help="tune: epochs per trial (default: config)")
+    parser.add_argument("--study", help="tune: study name (default: config)")
     return parser.parse_args()
 
 
@@ -95,6 +99,10 @@ def main() -> None:
 
         release = export_model(config, args.ref)
         print(release["version"])
+    elif args.command == "tune":
+        from src.tuning import run_tuning
+
+        run_tuning(config, trials=args.trials, epochs=args.epochs, study_name=args.study)
 
 
 if __name__ == "__main__":
