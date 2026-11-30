@@ -30,8 +30,8 @@ stages:
       size: 1022
     - path: src/utils.py
       hash: md5
-      md5: 80297eeb5f26e59f36830e876cd0a1fc
-      size: 2980
+      md5: 53351f756a230bc8d7b2b3e3a3de5471
+      size: 3174
     params:
       config/config.yaml:
         data:
@@ -51,8 +51,8 @@ stages:
     outs:
     - path: reports/data_validation.json
       hash: md5
-      md5: cdc5e05443ab6b21d2d2dd4baa5d8812
-      size: 1013
+      md5: 0ba1b63b0b3f6676afa12639519c5989
+      size: 969
   train:
     cmd: python main.py train
     deps:
@@ -71,8 +71,8 @@ stages:
       size: 19313732
     - path: reports/data_validation.json
       hash: md5
-      md5: cdc5e05443ab6b21d2d2dd4baa5d8812
-      size: 1013
+      md5: 0ba1b63b0b3f6676afa12639519c5989
+      size: 969
     - path: src/config.py
       hash: md5
       md5: 4dc9656d22113078cce375daa98b27cf
@@ -91,8 +91,8 @@ stages:
       size: 4670
     - path: src/utils.py
       hash: md5
-      md5: 80297eeb5f26e59f36830e876cd0a1fc
-      size: 2980
+      md5: 53351f756a230bc8d7b2b3e3a3de5471
+      size: 3174
     params:
       config/config.yaml:
         data.class_names:
@@ -127,8 +127,8 @@ stages:
     outs:
     - path: models/candidate
       hash: md5
-      md5: a8265965608702c2ada47428b23134c9.dir
-      size: 19159941
+      md5: 300e4787978c4c81db0f96bafef64bde.dir
+      size: 19159909
       nfiles: 2
     - path: reports/plots/train
       hash: md5
@@ -137,8 +137,8 @@ stages:
       nfiles: 3
     - path: reports/train.json
       hash: md5
-      md5: cf1cb499b97a9a4ba3839c16c7c4044b
-      size: 173
+      md5: 4df3b8b3f03caeb0fceeab20592836cb
+      size: 167
   evaluate:
     cmd: python main.py evaluate
     deps:
@@ -153,8 +153,8 @@ stages:
       size: 255
     - path: models/candidate
       hash: md5
-      md5: a8265965608702c2ada47428b23134c9.dir
-      size: 19159941
+      md5: 300e4787978c4c81db0f96bafef64bde.dir
+      size: 19159909
       nfiles: 2
     - path: src/config.py
       hash: md5
@@ -178,8 +178,8 @@ stages:
       size: 1989
     - path: src/utils.py
       hash: md5
-      md5: 80297eeb5f26e59f36830e876cd0a1fc
-      size: 2980
+      md5: 53351f756a230bc8d7b2b3e3a3de5471
+      size: 3174
     params:
       config/config.yaml:
         data.class_names:
@@ -201,12 +201,12 @@ stages:
     outs:
     - path: reports/eval.json
       hash: md5
-      md5: 2f89861c74dc519c8ab0ade11b443eef
-      size: 479
+      md5: c298488f7b52953bad437e7475ad2152
+      size: 459
     - path: reports/latency.json
       hash: md5
-      md5: bb459bdb3716de9d4d6de8d7cbfa5fc3
-      size: 198
+      md5: b369d76b18b712363845c4be60e40726
+      size: 189
     - path: reports/plots/eval
       hash: md5
       md5: 0bc8f383503dae65bf2df458f5c6ccbb.dir

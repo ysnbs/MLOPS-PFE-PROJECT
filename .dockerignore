@@ -7,5 +7,6 @@
 !src/utils.py
 !src/contract.py
 !serving/*.py
+!serving/static/
 !contracts/model_contract.yaml
 !build/model/

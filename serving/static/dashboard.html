@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>FireGuard live</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/dashboard.css">
+  <script src="/static/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>FireGuard <span class="sub">live detection</span></h1>
+    <p id="server-status" class="pill" role="status">Checking server…</p>
+  </header>
+
+  <main class="layout">
+    <section class="stage-wrap" aria-label="Camera with detections">
+      <div id="stage" class="stage">
+        <video id="video" autoplay muted playsinline aria-label="Camera feed"></video>
+        <img id="still" alt="Uploaded image" hidden>
+        <canvas id="overlay" aria-hidden="true"></canvas>
+        <p id="stage-message" class="stage-message">Press <strong>Start camera</strong> or upload an image.</p>
+      </div>
+
+      <div class="controls">
+        <button id="toggle" type="button" class="btn primary">Start camera</button>
+        <label id="camera-field" class="field" hidden>
+          <span>Camera</span>
+          <select id="camera"></select>
+        </label>
+        <label class="btn file-btn">
+          Upload an image
+          <input id="upload" type="file" accept="image/jpeg,image/png,image/webp,image/bmp">
+        </label>
+      </div>
+      <p id="error" class="error" role="alert" hidden></p>
+    </section>
+
+    <aside class="panel" aria-label="Detection status">
+      <div id="alert" class="alert idle" role="status" aria-live="assertive" aria-atomic="true">
+        <span class="alert-title" id="alert-title">IDLE</span>
+        <span class="alert-detail" id="alert-detail">No frames analysed yet</span>
+      </div>
+
+      <form id="key-form" class="card">
+        <h2>API key</h2>
+        <div class="key-row">
+          <label class="sr-only" for="api-key">API key (X-API-Key)</label>
+          <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="X-API-Key">
+          <button type="submit" class="btn">Save</button>
+        </div>
+        <p class="hint">Kept in this tab only (sessionStorage).</p>
+      </form>
+
+      <section class="card" aria-labelledby="stats-title">
+        <h2 id="stats-title">Live</h2>
+        <dl class="stats">
+          <div><dt>Inference</dt><dd id="stat-ms">–</dd></div>
+          <div><dt>Throughput</dt><dd id="stat-fps">–</dd></div>
+          <div><dt>Model</dt><dd id="stat-model">–</dd></div>
+          <div><dt>Threshold</dt><dd id="stat-threshold">–</dd></div>
+        </dl>
+        <ul id="counts" class="counts" aria-label="Detections in the current frame"></ul>
+      </section>
+
+      <section class="card log-card" aria-labelledby="log-title">
+        <h2 id="log-title">Alert log</h2>
+        <ol id="log" class="log"><li class="empty">No alerts yet</li></ol>
+      </section>
+    </aside>
+  </main>
+</body>
+</html>

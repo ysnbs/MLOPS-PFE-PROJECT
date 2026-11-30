@@ -25,7 +25,10 @@ def sha256_file(path: str | Path, chunk_size: int = 1 << 20) -> str:
 def write_json(path: str | Path, data: Any) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    # Always LF: DVC hashes raw bytes and Git stores LF, so CRLF on Windows would make
+    # every fresh checkout see the reports as modified and re-run the stage.
+    text = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    target.write_text(text, encoding="utf-8", newline="\n")
     return target
 
 

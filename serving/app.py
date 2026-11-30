@@ -1,4 +1,4 @@
-"""FastAPI app: liveness, readiness, model metadata and fire/smoke prediction.
+"""FastAPI app: liveness, readiness, model metadata, fire/smoke prediction and a live dashboard.
 
 Run: uvicorn --factory serving.app:create_app. Everything app-wide (middleware,
 instrumentation) belongs in create_app; the routes live on `router`.
@@ -9,8 +9,9 @@ import io
 import logging
 import time
 import warnings
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import (
@@ -23,6 +24,7 @@ from fastapi import (
     Security,
     UploadFile,
 )
+from fastapi.responses import FileResponse
 from fastapi.security import APIKeyHeader
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -32,6 +34,20 @@ from .settings import MIB, Settings
 
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP", "BMP"}
 MULTIPART_OVERHEAD = MIB  # body limit = file limit + room for multipart headers/boundaries
+
+# The dashboard: static HTML/JS/CSS shipped inside the package (works on a read-only FS).
+STATIC_DIR = Path(__file__).parent / "static"
+STATIC_PREFIX = "/static"
+DASHBOARD_PATH = "/dashboard"
+# Self-hosted only (no CDN: works without egress), no inline script/style.
+DASHBOARD_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: mediastream:; "
+        "connect-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
 
 # Ultralytics (imported later, when the model loads) replaces PIL.Image.open with a wrapper
 # that, on undecodable input, pip-installs and loads a HEIF plugin. Uploads are untrusted,
@@ -147,6 +163,26 @@ def predict(file: UploadFile, model: ReadyModelDep, settings: SettingsDep) -> Pr
     )
 
 
+@router.get(DASHBOARD_PATH, include_in_schema=False)
+def dashboard() -> FileResponse:
+    """Live camera page: the browser captures frames and POSTs them to /predict.
+
+    No API key here: the page is static and holds no secrets; the user types the key in it.
+    """
+    return FileResponse(STATIC_DIR / "dashboard.html", media_type="text/html")
+
+
+async def dashboard_headers(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Strict CSP and friends on the dashboard and its assets (not on /docs, which uses a CDN)."""
+    response = await call_next(request)
+    path = request.url.path
+    if path == DASHBOARD_PATH or path.startswith(STATIC_PREFIX + "/"):
+        response.headers.update(DASHBOARD_HEADERS)
+    return response
+
+
 def create_app(
     settings: Settings | None = None, loader: Callable[[Settings], LoadedModel] = load_model
 ) -> FastAPI:
@@ -173,4 +209,6 @@ def create_app(
     )
     app.state.settings = settings
     app.include_router(router)
+    app.frontend(STATIC_PREFIX, directory=STATIC_DIR, fallback=None)
+    app.middleware("http")(dashboard_headers)
     return app

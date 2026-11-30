@@ -69,6 +69,36 @@ gates:
   max_regression: 0.02    # allowed drop vs the current champion, per metric
   max_latency_p95_ms: 250
 
+tuning:                   # `python main.py tune`: Optuna search on a train/val subset (never test)
+  study: "yolo11s-v1"
+  storage: "sqlite:///C:/mlops/optuna/fireguard.db"   # overridden by FIREGUARD_OPTUNA_STORAGE
+  experiment: "fireguard-tuning"
+  seed: 42
+  trials: 20
+  epochs: 10
+  train_fraction: 0.2     # seeded stratified sample per class group (fire/smoke/both/background)
+  val_fraction: 0.3
+  workers: 4              # tuning only; the pipeline keeps model.workers
+  overrides:              # merged over `training:` for every trial
+    close_mosaic: 2       # the default (10) would turn mosaic off for a whole 10-epoch trial
+    plots: false
+  objective:              # score = sum(weight * metric) at evaluation.confidence on the val subset
+    fire_recall: 0.4
+    smoke_recall: 0.2
+    map50: 0.4
+  pruner:
+    n_startup_trials: 5
+    n_warmup_steps: 3
+  space:                  # hyperparameters searched (training: holds the current values)
+    lr0: {low: 0.0002, high: 0.005, log: true}
+    weight_decay: {low: 0.00005, high: 0.002, log: true}
+    cls: {low: 0.3, high: 1.5}
+    mosaic: {low: 0.5, high: 1.0}
+    scale: {low: 0.25, high: 0.75}
+    hsv_s: {low: 0.3, high: 0.9}
+    hsv_v: {low: 0.2, high: 0.6}
+    mixup: {low: 0.0, high: 0.2}
+
 mlflow:
   tracking_uri: "http://127.0.0.1:5000"   # overridden by MLFLOW_TRACKING_URI
   experiment: "fireguard"
