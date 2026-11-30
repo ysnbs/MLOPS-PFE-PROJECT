@@ -1,47 +1,47 @@
 {
-  "champion": "skipped (FIREGUARD_SKIP_CHAMPION_CHECK=1)",
+  "champion": "no champion registered yet",
   "checks": [
     {
       "detail": "",
       "name": "recall.fire",
       "passed": false,
       "threshold": 0.8,
-      "value": 0.0139
+      "value": 0.6834
     },
     {
       "detail": "",
       "name": "recall.smoke",
-      "passed": false,
+      "passed": true,
       "threshold": 0.7,
-      "value": 0.1027
+      "value": 0.7907
     },
     {
       "detail": "",
       "name": "precision.fire",
-      "passed": false,
+      "passed": true,
       "threshold": 0.6,
-      "value": 0.0063
+      "value": 0.6333
     },
     {
       "detail": "",
       "name": "map50",
-      "passed": false,
+      "passed": true,
       "threshold": 0.6,
-      "value": 0.0047
+      "value": 0.7644
     },
     {
       "detail": "cpu",
       "name": "latency.p95_ms",
       "passed": false,
       "threshold": 250,
-      "value": 485.5
+      "value": 264.2
     },
     {
       "detail": "",
       "name": "checksum.weights",
       "passed": true,
-      "threshold": "3f79ecf671e8",
-      "value": "3f79ecf671e8"
+      "threshold": "1f608648f59a",
+      "value": "1f608648f59a"
     },
     {
       "detail": "",
@@ -52,13 +52,13 @@
     }
   ],
   "metrics": {
-    "fire_precision": 0.006264073359397758,
-    "fire_recall": 0.013932427725531174,
-    "map50": 0.004726001001869077,
-    "smoke_precision": 0.022693041263840974,
-    "smoke_recall": 0.10269799825935597
+    "fire_precision": 0.6333464100968549,
+    "fire_recall": 0.6833855799373041,
+    "map50": 0.7644011433902795,
+    "smoke_precision": 0.7388683647443456,
+    "smoke_recall": 0.7906875543951262
   },
-  "mlflow_run_id": "4b7436bb15eb474899b35c1333c76118",
+  "mlflow_run_id": "4c1ec95c62514455864c47d619030d09",
   "passed": false,
-  "sha256": "3f79ecf671e8107aca94207d47f3b8392b959f82592b2613af70a39ab4a45f02"
+  "sha256": "1f608648f59ab4c271216f683aa86de554153cdeb795f5cf49e96e89d5a13ade"
 }

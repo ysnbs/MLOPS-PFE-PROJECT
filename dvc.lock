@@ -1,0 +1,214 @@
+schema: '2.0'
+stages:
+  validate_data:
+    cmd: python main.py validate-data
+    deps:
+    - path: contracts/test_set_manifest.json
+      hash: md5
+      md5: 28d47765c987ff368a536a95d8657a8a
+      size: 826888
+    - path: data/fireguard
+      hash: md5
+      md5: 8cedf2e7ed997924bd5f05a25ba9d369.dir
+      size: 3125242232
+      nfiles: 43054
+    - path: src/config.py
+      hash: md5
+      md5: 4dc9656d22113078cce375daa98b27cf
+      size: 860
+    - path: src/data_checks.py
+      hash: md5
+      md5: 439818261cf2dc05817602b3db6a7339
+      size: 10184
+    - path: src/dataset.py
+      hash: md5
+      md5: 04de5d6393b0dab138ff8b8114b7621e
+      size: 1224
+    - path: src/paths.py
+      hash: md5
+      md5: ffcae4f06449ea4b1bed98a8e0f38e92
+      size: 1022
+    - path: src/utils.py
+      hash: md5
+      md5: 80297eeb5f26e59f36830e876cd0a1fc
+      size: 2980
+    params:
+      config/config.yaml:
+        data:
+          dir: data/fireguard
+          yaml: data/fireguard.yaml
+          class_names:
+            0: smoke
+            1: fire
+          test_manifest: contracts/test_set_manifest.json
+          checks:
+            min_instances_per_class:
+              train: 1000
+              val: 200
+              test: 200
+            max_cross_split_duplicates: 0.01
+        evaluation.split: test
+    outs:
+    - path: reports/data_validation.json
+      hash: md5
+      md5: cdc5e05443ab6b21d2d2dd4baa5d8812
+      size: 1013
+  train:
+    cmd: python main.py train
+    deps:
+    - path: data/fireguard
+      hash: md5
+      md5: 8cedf2e7ed997924bd5f05a25ba9d369.dir
+      size: 3125242232
+      nfiles: 43054
+    - path: data/fireguard.yaml
+      hash: md5
+      md5: 1f7dc61de5b85f31ca54eb2e9430ccd2
+      size: 255
+    - path: models/base/yolo11s.pt
+      hash: md5
+      md5: 9637097d5fbdc1002d25d2d3d9f7c435
+      size: 19313732
+    - path: reports/data_validation.json
+      hash: md5
+      md5: cdc5e05443ab6b21d2d2dd4baa5d8812
+      size: 1013
+    - path: src/config.py
+      hash: md5
+      md5: 4dc9656d22113078cce375daa98b27cf
+      size: 860
+    - path: src/paths.py
+      hash: md5
+      md5: ffcae4f06449ea4b1bed98a8e0f38e92
+      size: 1022
+    - path: src/tracking.py
+      hash: md5
+      md5: 37e60c8dce20632c3696122844b391bb
+      size: 1989
+    - path: src/train.py
+      hash: md5
+      md5: 9127378f7ef697f689e1cd9ce84df291
+      size: 4670
+    - path: src/utils.py
+      hash: md5
+      md5: 80297eeb5f26e59f36830e876cd0a1fc
+      size: 2980
+    params:
+      config/config.yaml:
+        data.class_names:
+          0: smoke
+          1: fire
+        data.yaml: data/fireguard.yaml
+        model:
+          weights: models/base/yolo11s.pt
+          device: 0
+          workers: 0
+          project: runs
+          name: fireguard
+          exist_ok: true
+        training:
+          epochs: 80
+          imgsz: 640
+          batch: 8
+          patience: 15
+          seed: 42
+          deterministic: true
+          fraction: 1.0
+          optimizer: AdamW
+          lr0: 0.002
+          cos_lr: true
+          hsv_h: 0.02
+          hsv_s: 0.7
+          hsv_v: 0.4
+          mosaic: 1.0
+          fliplr: 0.5
+          scale: 0.5
+          plots: true
+    outs:
+    - path: models/candidate
+      hash: md5
+      md5: a8265965608702c2ada47428b23134c9.dir
+      size: 19159941
+      nfiles: 2
+    - path: reports/plots/train
+      hash: md5
+      md5: b1fe25629129117bf5a5aef587f11fb4.dir
+      size: 497352
+      nfiles: 3
+    - path: reports/train.json
+      hash: md5
+      md5: cf1cb499b97a9a4ba3839c16c7c4044b
+      size: 173
+  evaluate:
+    cmd: python main.py evaluate
+    deps:
+    - path: data/fireguard
+      hash: md5
+      md5: 8cedf2e7ed997924bd5f05a25ba9d369.dir
+      size: 3125242232
+      nfiles: 43054
+    - path: data/fireguard.yaml
+      hash: md5
+      md5: 1f7dc61de5b85f31ca54eb2e9430ccd2
+      size: 255
+    - path: models/candidate
+      hash: md5
+      md5: a8265965608702c2ada47428b23134c9.dir
+      size: 19159941
+      nfiles: 2
+    - path: src/config.py
+      hash: md5
+      md5: 4dc9656d22113078cce375daa98b27cf
+      size: 860
+    - path: src/dataset.py
+      hash: md5
+      md5: 04de5d6393b0dab138ff8b8114b7621e
+      size: 1224
+    - path: src/evaluate.py
+      hash: md5
+      md5: 9ad1620311385890fa6949890cce446f
+      size: 5481
+    - path: src/paths.py
+      hash: md5
+      md5: ffcae4f06449ea4b1bed98a8e0f38e92
+      size: 1022
+    - path: src/tracking.py
+      hash: md5
+      md5: 37e60c8dce20632c3696122844b391bb
+      size: 1989
+    - path: src/utils.py
+      hash: md5
+      md5: 80297eeb5f26e59f36830e876cd0a1fc
+      size: 2980
+    params:
+      config/config.yaml:
+        data.class_names:
+          0: smoke
+          1: fire
+        data.dir: data/fireguard
+        data.yaml: data/fireguard.yaml
+        evaluation:
+          split: test
+          confidence: 0.25
+          iou: 0.7
+          latency:
+            device: cpu
+            warmup: 10
+            runs: 100
+        model.device: 0
+        model.workers: 0
+        training.imgsz: 640
+    outs:
+    - path: reports/eval.json
+      hash: md5
+      md5: 2f89861c74dc519c8ab0ade11b443eef
+      size: 479
+    - path: reports/latency.json
+      hash: md5
+      md5: bb459bdb3716de9d4d6de8d7cbfa5fc3
+      size: 198
+    - path: reports/plots/eval
+      hash: md5
+      md5: 0bc8f383503dae65bf2df458f5c6ccbb.dir
+      size: 394332
+      nfiles: 3
