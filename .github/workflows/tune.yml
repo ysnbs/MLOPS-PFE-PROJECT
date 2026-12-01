@@ -1,0 +1,87 @@
+name: tune
+
+# Optuna hyperparameter search on the self-hosted GPU runner (~8 h, see docs/PIPELINE.md).
+# Started by a push to `yassine` whose commit message contains [tune] (ml-pipeline skips
+# those pushes, so no training starts), or by hand from the Actions tab.
+# The study is stored under C:\mlops\optuna, so a re-run resumes it. The result,
+# reports/tuning.json, is committed back to `yassine` ([skip ci]) and uploaded as an artifact.
+on:
+  push:
+    branches: [yassine]
+  workflow_dispatch:
+    inputs:
+      trials:
+        description: "Number of trials (empty = config tuning.trials)"
+        required: false
+      epochs:
+        description: "Epochs per trial (empty = config tuning.epochs)"
+        required: false
+
+concurrency:
+  group: tune
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # commit reports/tuning.json back to the branch
+
+jobs:
+  tune:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[tune]')
+    runs-on: [self-hosted, windows, gpu]
+    timeout-minutes: 1440
+    env:
+      MLOPS_HOME: C:\mlops
+      MLFLOW_TRACKING_URI: http://127.0.0.1:5000
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python environment (persistent venv in MLOPS_HOME)
+        run: |
+          & .\scripts\setup_mlops.ps1 -SkipDvcPull
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "$env:MLOPS_HOME\venv\Scripts" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: MLflow server is up
+        run: Invoke-RestMethod "$env:MLFLOW_TRACKING_URI/health"
+
+      - name: Pull the dataset and base weights
+        run: |
+          dvc pull data/fireguard.dvc models/base/yolo11s.pt.dvc
+          exit $LASTEXITCODE
+
+      - name: Run the Optuna study
+        env:
+          TRIALS: ${{ inputs.trials }}
+          EPOCHS: ${{ inputs.epochs }}
+        run: |
+          $extra = @()
+          if ($env:TRIALS) { $extra += @("--trials", $env:TRIALS) }
+          if ($env:EPOCHS) { $extra += @("--epochs", $env:EPOCHS) }
+          python main.py tune @extra
+          exit $LASTEXITCODE
+
+      - name: Commit reports/tuning.json back to the branch
+        if: github.ref_name == 'yassine'
+        run: |
+          git config user.name "fireguard-ci"
+          git config user.email "fireguard-ci@users.noreply.github.com"
+          git fetch origin yassine
+          git checkout -B yassine origin/yassine
+          git add -f reports/tuning.json
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { "Nothing to commit"; exit 0 }
+          git commit -m "ci: Optuna tuning results for ${{ github.sha }} [skip ci]"
+          git push origin HEAD:yassine
+          exit $LASTEXITCODE
+
+      - name: Upload the tuning report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tuning-${{ github.run_number }}
+          path: reports/tuning.json
+          if-no-files-found: ignore

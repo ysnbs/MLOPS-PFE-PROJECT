@@ -113,7 +113,7 @@ def test_suggest_params_respects_log() -> None:
 def test_fingerprint_tracks_result_settings_only() -> None:
     config = load_config()
     base = tuning_fingerprint(config)
-    more_trials = {**config, "tuning": {**config["tuning"], "trials": 999, "workers": 1}}
+    more_trials = {**config, "tuning": {**config["tuning"], "trials": 999, "study": "other"}}
     assert tuning_fingerprint(more_trials) == base
     space = {**config["tuning"]["space"], "lr0": {"low": 0.001, "high": 0.01}}
     new_space = {**config, "tuning": {**config["tuning"], "space": space}}

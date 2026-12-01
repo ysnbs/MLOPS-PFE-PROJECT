@@ -32,7 +32,7 @@ from .utils import int_keys, write_json
 STORAGE_ENV = "FIREGUARD_OPTUNA_STORAGE"
 VAL_MAP50 = "metrics/mAP50(B)"  # Ultralytics trainer.metrics key reported to the pruner
 # tuning: fields that do not change trial results, left out of the fingerprint.
-NON_RESULT_FIELDS = ("trials", "study", "storage", "experiment", "workers")
+NON_RESULT_FIELDS = ("trials", "study", "storage", "experiment")
 
 
 def stratified_sample(data_dir: str | Path, split: str, fraction: float, seed: int) -> list[Path]:
@@ -224,7 +224,7 @@ def run_tuning(
                     "data": str(data_yaml),
                     "epochs": tuning["epochs"],
                     "device": model_config["device"],
-                    "workers": tuning["workers"],
+                    "workers": model_config["workers"],
                     "project": str(TUNE_DIR),
                     "name": trial_dir.name,
                     "exist_ok": True,
