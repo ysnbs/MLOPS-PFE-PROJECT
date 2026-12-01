@@ -1,6 +1,6 @@
 {
-  "metrics/mAP50": 0.7616579577189655,
-  "metrics/mAP50-95": 0.4467001954034453,
-  "metrics/precision": 0.7485789597988517,
-  "metrics/recall": 0.6941775972451525
+  "metrics/mAP50": 0.7944335655855199,
+  "metrics/mAP50-95": 0.4674017093602344,
+  "metrics/precision": 0.7873768475455413,
+  "metrics/recall": 0.731287445533769
 }
