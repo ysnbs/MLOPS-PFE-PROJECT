@@ -102,43 +102,46 @@ stages:
         model:
           weights: models/base/yolo11s.pt
           device: 0
-          workers: 0
+          workers: 4
           project: runs
           name: fireguard
           exist_ok: true
         training:
           epochs: 80
           imgsz: 640
-          batch: 8
+          batch: 16
           patience: 15
           seed: 42
           deterministic: true
           fraction: 1.0
           optimizer: AdamW
-          lr0: 0.002
+          lr0: 0.000255
+          weight_decay: 0.000834
+          cls: 0.968
           cos_lr: true
           hsv_h: 0.02
-          hsv_s: 0.7
-          hsv_v: 0.4
-          mosaic: 1.0
+          hsv_s: 0.303
+          hsv_v: 0.525
+          mosaic: 0.926
+          mixup: 0.0468
           fliplr: 0.5
-          scale: 0.5
+          scale: 0.395
           plots: true
     outs:
     - path: models/candidate
       hash: md5
-      md5: 300e4787978c4c81db0f96bafef64bde.dir
-      size: 19159909
+      md5: 6e1649f289ef906d990111752c7ec481.dir
+      size: 19157476
       nfiles: 2
     - path: reports/plots/train
       hash: md5
-      md5: b1fe25629129117bf5a5aef587f11fb4.dir
-      size: 497352
+      md5: cc8ab22032bbdb8b7e8795f2de6b1e8e.dir
+      size: 521988
       nfiles: 3
     - path: reports/train.json
       hash: md5
-      md5: 4df3b8b3f03caeb0fceeab20592836cb
-      size: 167
+      md5: f47ce68275439e5ef4e9ae4c0cb2f9d2
+      size: 166
   evaluate:
     cmd: python main.py evaluate
     deps:
@@ -153,8 +156,8 @@ stages:
       size: 255
     - path: models/candidate
       hash: md5
-      md5: 300e4787978c4c81db0f96bafef64bde.dir
-      size: 19159909
+      md5: 6e1649f289ef906d990111752c7ec481.dir
+      size: 19157476
       nfiles: 2
     - path: src/config.py
       hash: md5
@@ -196,19 +199,19 @@ stages:
             warmup: 10
             runs: 100
         model.device: 0
-        model.workers: 0
+        model.workers: 4
         training.imgsz: 640
     outs:
     - path: reports/eval.json
       hash: md5
-      md5: c298488f7b52953bad437e7475ad2152
-      size: 459
+      md5: 0ea0691da723d7aac86d9d96eb528612
+      size: 460
     - path: reports/latency.json
       hash: md5
-      md5: b369d76b18b712363845c4be60e40726
-      size: 189
+      md5: 68c1ae0eb8e0291f48025fda0254dcbb
+      size: 186
     - path: reports/plots/eval
       hash: md5
-      md5: 0bc8f383503dae65bf2df458f5c6ccbb.dir
-      size: 394332
+      md5: de7870f2d3be24fb6a49b14beab749a5.dir
+      size: 391345
       nfiles: 3

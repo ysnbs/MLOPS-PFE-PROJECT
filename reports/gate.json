@@ -6,42 +6,42 @@
       "name": "recall.fire",
       "passed": false,
       "threshold": 0.8,
-      "value": 0.6834
+      "value": 0.72
     },
     {
       "detail": "",
       "name": "recall.smoke",
       "passed": true,
       "threshold": 0.7,
-      "value": 0.7907
+      "value": 0.8299
     },
     {
       "detail": "",
       "name": "precision.fire",
       "passed": true,
       "threshold": 0.6,
-      "value": 0.6333
+      "value": 0.6463
     },
     {
       "detail": "",
       "name": "map50",
       "passed": true,
       "threshold": 0.6,
-      "value": 0.7644
+      "value": 0.7888
     },
     {
       "detail": "cpu",
       "name": "latency.p95_ms",
       "passed": false,
       "threshold": 250,
-      "value": 264.2
+      "value": 403.3
     },
     {
       "detail": "",
       "name": "checksum.weights",
       "passed": true,
-      "threshold": "1f608648f59a",
-      "value": "1f608648f59a"
+      "threshold": "cbe087b5fb21",
+      "value": "cbe087b5fb21"
     },
     {
       "detail": "",
@@ -52,13 +52,13 @@
     }
   ],
   "metrics": {
-    "fire_precision": 0.6333464100968549,
-    "fire_recall": 0.6833855799373041,
-    "map50": 0.7644011433902795,
-    "smoke_precision": 0.7388683647443456,
-    "smoke_recall": 0.7906875543951262
+    "fire_precision": 0.646342699061065,
+    "fire_recall": 0.7199620957770384,
+    "map50": 0.7887500830574374,
+    "smoke_precision": 0.785112386048848,
+    "smoke_recall": 0.8298520452567449
   },
-  "mlflow_run_id": "4c1ec95c62514455864c47d619030d09",
+  "mlflow_run_id": "38eb79b3f81f47839f2004e5b90b00c7",
   "passed": false,
-  "sha256": "1f608648f59ab4c271216f683aa86de554153cdeb795f5cf49e96e89d5a13ade"
+  "sha256": "cbe087b5fb21c2b0144dc19e475d6c0bcadf9a49b8f4a6bf271585de69799756"
 }
