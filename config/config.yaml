@@ -40,14 +40,18 @@ training:
   # so never use this for subsets (see tuning).
   fraction: 1.0
   optimizer: "AdamW"
-  lr0: 0.002
+  # lr0 .. mixup: best trial (#18) of Optuna study yolo11s-b16, see reports/tuning.json
+  lr0: 0.000255
+  weight_decay: 0.000834
+  cls: 0.968
   cos_lr: true
   hsv_h: 0.02
-  hsv_s: 0.7
-  hsv_v: 0.4
-  mosaic: 1.0
+  hsv_s: 0.303
+  hsv_v: 0.525
+  mosaic: 0.926
+  mixup: 0.0468
   fliplr: 0.5
-  scale: 0.5
+  scale: 0.395
   plots: true
 
 evaluation:
