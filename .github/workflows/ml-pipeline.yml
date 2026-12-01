@@ -23,6 +23,8 @@ permissions:
 
 jobs:
   pipeline:
+    # A push marked [tune] starts the Optuna study (tune.yml) instead of a training run.
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[tune]')
     runs-on: [self-hosted, windows, gpu]
     timeout-minutes: 1440
     env:

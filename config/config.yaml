@@ -24,7 +24,7 @@ data:
 model:
   weights: "models/base/yolo11s.pt"   # DVC-tracked pretrained weights
   device: 0
-  workers: 0
+  workers: 4              # dataloader processes; 0 starved the GPU (~15 min/epoch)
   project: "runs"
   name: "fireguard"
   exist_ok: true
@@ -32,7 +32,7 @@ model:
 training:
   epochs: 80
   imgsz: 640
-  batch: 8
+  batch: 16               # fits the 6 GB RTX 3050; gradients accumulate to nbs=64 anyway
   patience: 15
   seed: 42
   deterministic: true
@@ -70,7 +70,7 @@ gates:
   max_latency_p95_ms: 250
 
 tuning:                   # `python main.py tune`: Optuna search on a train/val subset (never test)
-  study: "yolo11s-v1"
+  study: "yolo11s-b16"
   storage: "sqlite:///C:/mlops/optuna/fireguard.db"   # overridden by FIREGUARD_OPTUNA_STORAGE
   experiment: "fireguard-tuning"
   seed: 42
@@ -78,7 +78,6 @@ tuning:                   # `python main.py tune`: Optuna search on a train/val 
   epochs: 10
   train_fraction: 0.2     # seeded stratified sample per class group (fire/smoke/both/background)
   val_fraction: 0.3
-  workers: 4              # tuning only; the pipeline keeps model.workers
   overrides:              # merged over `training:` for every trial
     close_mosaic: 2       # the default (10) would turn mosaic off for a whole 10-epoch trial
     plots: false

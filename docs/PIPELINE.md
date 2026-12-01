@@ -131,9 +131,10 @@ One-time setup:
    `quality-gate` (it appears in the list after the first `yassine` run).
    Leave the `ml-reports` branch unprotected (CI writes plots to it).
 
-A full 80-epoch training takes about 21 hours on the RTX 3050 laptop GPU
-(~15 min per epoch with `model.workers: 0`); the job timeout is 24 h and only
-one pipeline runs at a time. Keep the laptop on the charger and sleep disabled.
+The first full 80-epoch training took about 21 hours on the RTX 3050 laptop GPU
+(~15 min per epoch with `model.workers: 0`, batch 8, GPU starved by the data
+loader). The config now uses 4 loader workers and batch 16 (peak 4.2 GB VRAM).
+The job timeout is 24 h and only one pipeline runs at a time. Keep the laptop on the charger and sleep disabled.
 
 ## Hyperparameter tuning (Optuna)
 
@@ -142,6 +143,11 @@ python main.py tune                       # config tuning: (20 trials x 10 epoch
 python main.py tune --trials 2 --epochs 1 --study smoke   # quick check only
 python main.py tune --trials 0            # rewrite reports/tuning.json from the stored study
 ```
+
+**From CI:** put `[tune]` in the commit message of a push to `yassine` (or use
+Actions → tune → Run workflow). `tune.yml` runs the study on the GPU runner and
+commits `reports/tuning.json` back to the branch; `ml-pipeline` skips `[tune]`
+pushes, so no training starts. Apply the result in the next (normal) commit.
 
 - Searches the `tuning.space` hyperparameters on a **seeded stratified sample**
   (`train_fraction` / `val_fraction`, per class group fire/smoke/both/background)
