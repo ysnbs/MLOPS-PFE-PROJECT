@@ -39,7 +39,9 @@ def _write_export(
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
-    shutil.copy2(weights, out_dir / card["weights"])
+    # copyfile, not copy2: the DVC cache is read-only, and copying its mode would make
+    # the next export's rmtree fail on Windows.
+    shutil.copyfile(weights, out_dir / card["weights"])
     write_json(out_dir / MODEL_CARD, card)
     write_json(out_dir / RELEASE, release)
 
