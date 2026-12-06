@@ -19,7 +19,7 @@ def pins(name: str) -> dict[str, str]:
     return {m[1].lower(): m[2] for line in requirements(name) if (m := PIN.match(line))}
 
 
-@pytest.mark.parametrize("name", ["serving.txt", "test.txt"])
+@pytest.mark.parametrize("name", ["serving.txt", "drift.txt", "test.txt"])
 def test_every_requirement_is_pinned_with_hashes(name: str) -> None:
     lines = requirements(name)
     assert lines
@@ -37,3 +37,11 @@ def test_test_lock_has_no_heavy_dependencies() -> None:
     test = pins("test.txt")
     assert not {"torch", "torchvision", "ultralytics", "mlflow"} & set(test)
     assert {"pytest", "fastapi", "pillow"} <= set(test)
+
+
+def test_drift_lock_is_separate_from_the_api() -> None:
+    drift, serving = pins("drift.txt"), pins("serving.txt")
+    assert "evidently" in drift and "evidently" not in serving  # not in the API image
+    assert not {"torch", "torchvision", "ultralytics", "mlflow"} & set(drift)
+    assert drift["prometheus-client"] == serving["prometheus-client"]
+    assert pins("test.txt")["evidently"] == drift["evidently"]  # CI tests the deployed version

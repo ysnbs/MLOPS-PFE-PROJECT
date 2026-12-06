@@ -4,6 +4,11 @@ The exported directory holds the weights, their model card and release.json
 (the facts the API serves on /metadata). Registry models are downloaded from
 the version's source and checksummed against the registry tag and the card,
 so the image provably contains the file that passed the quality gate.
+
+The drift reference (drift_reference.csv, built by the drift_reference stage for these exact
+weights) is exported next to them when it exists; its sha256 goes into release.json and the
+drift image (Dockerfile target `drift`) ships it. Versions registered before the reference
+existed export without one (warning): their drift image cannot be built.
 """
 
 import shutil
@@ -12,7 +17,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .paths import BUILD_MODEL_DIR, CANDIDATE_DIR, MODEL_CARD, RELEASE
+from .drift_reference import verified_reference
+from .paths import BUILD_MODEL_DIR, CANDIDATE_DIR, DRIFT_REFERENCE, MODEL_CARD, RELEASE
 from .tracking import registry_client
 from .utils import load_card, sha256_file, write_json
 
@@ -34,7 +40,11 @@ def _registry_version(config: dict[str, Any], ref: str) -> Any:
 
 
 def _write_export(
-    out_dir: Path, card: dict[str, Any], weights: Path, release: dict[str, Any]
+    out_dir: Path,
+    card: dict[str, Any],
+    weights: Path,
+    release: dict[str, Any],
+    reference: Path | None,
 ) -> None:
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -42,8 +52,14 @@ def _write_export(
     # copyfile, not copy2: the DVC cache is read-only, and copying its mode would make
     # the next export's rmtree fail on Windows.
     shutil.copyfile(weights, out_dir / card["weights"])
+    if reference is not None:
+        shutil.copyfile(reference, out_dir / DRIFT_REFERENCE)
     write_json(out_dir / MODEL_CARD, card)
     write_json(out_dir / RELEASE, release)
+
+
+def _no_reference(why: str) -> None:
+    print(f"warning: exporting without a drift reference ({why}); no drift image for this model")
 
 
 def export_model(
@@ -62,13 +78,18 @@ def export_model(
         on_disk = sha256_file(weights)
         if on_disk != card["sha256"]:
             raise SystemExit(f"Refusing to export: {weights} sha256 {on_disk} != model card.")
+        try:
+            reference = verified_reference(on_disk)
+        except ValueError as error:
+            reference = None
+            _no_reference(str(error))
         release |= {
             "version": LOCAL_VERSION,
             "git_commit": card["git"]["commit"],
             "operating_threshold": float(config["evaluation"]["confidence"]),
         }
-        release |= _card_facts(card, on_disk)
-        _write_export(out_dir, card, weights, release)
+        release |= _card_facts(card, on_disk, reference)
+        _write_export(out_dir, card, weights, release, reference)
         return release
 
     from mlflow.artifacts import download_artifacts
@@ -89,20 +110,31 @@ def export_model(
                 f"({on_disk}), registry tag ({tags.get('sha256')}) and model card "
                 f"({card['sha256']}) differ."
             )
+        reference = Path(local_dir) / DRIFT_REFERENCE
+        expected = tags.get("drift_reference_sha256")
+        if expected is None:
+            reference = None
+            _no_reference(f"v{version.version} has no drift_reference_sha256 tag")
+        elif not reference.exists() or sha256_file(reference) != expected:
+            raise SystemExit(
+                f"Refusing to export v{version.version}: {DRIFT_REFERENCE} is missing or does "
+                f"not match the registry tag drift_reference_sha256 ({expected})."
+            )
         release |= {
             "version": str(version.version),
             "git_commit": tags.get("git_commit", card["git"]["commit"]),
             "operating_threshold": float(tags["operating_threshold"]),
         }
-        release |= _card_facts(card, on_disk)
-        _write_export(out_dir, card, weights, release)
+        release |= _card_facts(card, on_disk, reference)
+        _write_export(out_dir, card, weights, release, reference)
     return release
 
 
-def _card_facts(card: dict[str, Any], sha256: str) -> dict[str, Any]:
+def _card_facts(card: dict[str, Any], sha256: str, reference: Path | None) -> dict[str, Any]:
     return {
         "sha256": sha256,
         "mlflow_run_id": card["mlflow_run_id"],
         "class_names": card["class_names"],
         "imgsz": card["imgsz"],
+        "drift_reference_sha256": sha256_file(reference) if reference else None,
     }

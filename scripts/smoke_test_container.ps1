@@ -1,11 +1,13 @@
 # Run the API image like production (read-only root fs, /tmp tmpfs, no capabilities) and
-# check readiness, a real fire prediction, the served model checksum and the upload limits.
+# check readiness, a real fire prediction, the served model checksum, the upload limits and
+# the Prometheus metrics.
 # With -ApiKey the container gets FIREGUARD_API_KEY and the X-API-Key header is checked too.
 #   .\scripts\smoke_test_container.ps1 -Image fireguard-api:dev [-ApiKey test-key-123]
 param(
     [Parameter(Mandatory = $true)][string]$Image,
     [string]$ApiKey = "",
     [int]$Port = 8000,
+    [int]$MetricsPort = 9090,
     [int]$ReadyTimeoutSeconds = 120
 )
 # Not "Stop": PowerShell 5.1 would turn native stderr (docker/trivy progress) into errors when
@@ -22,8 +24,8 @@ $responseFile = Join-Path $scratch "response.json"
 $auth = if ($ApiKey) { @("-H", "X-API-Key: $ApiKey") } else { @() }
 
 # Returns @{ Status = <int>; Body = <string> } (curl.exe: PowerShell 5.1 has no multipart -Form).
-function Send-Request([string]$Path, [string[]]$CurlArgs = @()) {
-    $status = & curl.exe -s -o $responseFile -w "%{http_code}" @CurlArgs "$api$Path"
+function Send-Request([string]$Path, [string[]]$CurlArgs = @(), [string]$Base = $api) {
+    $status = & curl.exe -s -o $responseFile -w "%{http_code}" @CurlArgs "$Base$Path"
     $body = if (Test-Path $responseFile) { Get-Content -Raw $responseFile } else { "" }
     Remove-Item $responseFile -ErrorAction SilentlyContinue
     return @{ Status = [int]$status; Body = $body }
@@ -45,7 +47,7 @@ try {
         $keyEnv = @("-e", "FIREGUARD_API_KEY")
     }
     docker run -d --name $name --read-only --tmpfs /tmp --cap-drop ALL `
-        --security-opt no-new-privileges @keyEnv -p "${Port}:8000" $Image | Out-Null
+        --security-opt no-new-privileges @keyEnv -p "${Port}:8000" -p "${MetricsPort}:9090" $Image | Out-Null
     if ($LASTEXITCODE) { throw "docker run failed" }
 
     # The model loads before the server listens, so the first answer of /ready is final.
@@ -106,6 +108,17 @@ print(labelled_images(config['data']['dir'], 'test', 1, class_id=fire)[0])
     $text = Join-Path $scratch "notes.txt"
     Set-Content -Path $text -Value "not an image" -Encoding ascii
     Assert-Status (Send-Request "/predict" ($auth + @("-F", "file=@$text"))) 415 "POST /predict .txt"
+
+    # Prometheus metrics: their own port (FIREGUARD_METRICS_PORT in the image), no key needed
+    # (keep that port private to the metrics scraper); never on the API port.
+    Assert-Status (Send-Request "/metrics") 404 "GET /metrics on the API port"
+    $metrics = Send-Request "/metrics" @() "http://127.0.0.1:$MetricsPort"
+    Assert-Status $metrics 200 "GET /metrics on port $MetricsPort (no key)"
+    foreach ($expected in "fireguard_model_ready 1.0", "fireguard_predictions_total 5.0",
+        'fireguard_http_requests_total{method="POST",route="/predict",status="415"} 1.0') {
+        if (-not $metrics.Body.Contains($expected)) { throw "/metrics lacks: $expected" }
+    }
+    Write-Host "ok   /metrics counts the 5 predictions and the rejected upload"
     $mode = if ($ApiKey) { "API key required" } else { "no auth" }
     Write-Host "Smoke test passed: $Image ($mode)"
 }

@@ -32,6 +32,9 @@ class Settings:
     max_upload_bytes: int = 10 * MIB
     max_pixels: int = 40_000_000
     torch_threads: int = 2
+    # Serve /metrics on this separate port instead of the API port (keep it private to the
+    # metrics scraper, never behind a public proxy). None: on the API port.
+    metrics_port: int | None = None
     api_key: str | None = field(default=None, repr=False)  # None: auth disabled; never logged
 
     @classmethod
@@ -44,5 +47,6 @@ class Settings:
             max_upload_bytes=int(env.get("FIREGUARD_MAX_UPLOAD_BYTES", default.max_upload_bytes)),
             max_pixels=int(env.get("FIREGUARD_MAX_PIXELS", default.max_pixels)),
             torch_threads=int(env.get("FIREGUARD_TORCH_THREADS", default.torch_threads)),
+            metrics_port=int(port) if (port := env.get("FIREGUARD_METRICS_PORT")) else None,
             api_key=read_api_key(env),
         )

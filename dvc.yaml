@@ -79,6 +79,31 @@ stages:
       - reports/latency.json:
           cache: false
 
+  # Baseline for production drift monitoring (serving.drift): the val split as the candidate
+  # sees it, with the features the API logs per prediction (src/features.py). Never the test split.
+  drift_reference:
+    cmd: python main.py drift-reference
+    deps:
+      - src/config.py
+      - src/paths.py
+      - src/utils.py
+      - src/dataset.py
+      - src/features.py
+      - src/drift_reference.py
+      - models/candidate
+      - data/fireguard/images/val
+    params:
+      - config/config.yaml:
+          - evaluation.confidence
+          - model.device
+          - data.dir
+    outs:
+      - reports/drift_reference.csv
+      # Summary (sha256s, rows, means) committed to Git by CI; an out, not a metric, so
+      # `dvc metrics diff` on PRs only shows model quality.
+      - reports/drift_reference.json:
+          cache: false
+
   gate:
     cmd: python main.py gate
     # The champion lives in the MLflow registry, outside DVC's view, so the

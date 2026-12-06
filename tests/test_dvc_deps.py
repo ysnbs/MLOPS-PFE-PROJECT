@@ -13,6 +13,7 @@ STAGE_ENTRY = {
     "train": "train",
     "evaluate": "evaluate",
     "gate": "gates",
+    "drift_reference": "drift_reference",
 }
 
 

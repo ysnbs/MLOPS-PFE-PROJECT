@@ -11,3 +11,4 @@ opencv-python-headless
 pillow
 numpy
 pyyaml
+prometheus-client==0.26.0

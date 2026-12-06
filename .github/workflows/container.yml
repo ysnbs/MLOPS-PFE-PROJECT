@@ -1,7 +1,8 @@
 name: container
 
-# The API image: Dockerfile misconfigurations, vulnerable pinned dependencies and the base
-# image (API without a model). Images with a model are built locally by scripts/build_image.ps1.
+# The API and drift job images: Dockerfile misconfigurations, vulnerable pinned dependencies and
+# the images without a model (targets base and drift-base). Images with a model are built
+# locally by scripts/build_image.ps1.
 # Also scans requirements.lock (the training venv: scripts/setup_mlops.ps1, self-hosted runner),
 # which never goes into the image but follows the same Trivy version and ignore policy.
 on:
@@ -14,6 +15,7 @@ on:
       - src/paths.py
       - src/utils.py
       - src/contract.py
+      - src/features.py
       - contracts/**
       - requirements/**
       - requirements.lock
@@ -49,7 +51,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           # Trivy only parses files named requirements.txt unless told otherwise.
-          TRIVY_FILE_PATTERNS: pip:(serving|test)\.txt$
+          TRIVY_FILE_PATTERNS: pip:(serving|drift|test)\.txt$
         with:
           version: ${{ env.TRIVY_VERSION }}
           skip-setup-trivy: true
@@ -96,8 +98,8 @@ jobs:
           tags: fireguard-api:base
           load: true
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
       - name: Image vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -110,7 +112,7 @@ jobs:
       - name: Without a model the API is alive but not ready
         run: |
           docker run -d --name api --read-only --tmpfs /tmp --cap-drop ALL \
-            --security-opt no-new-privileges -p 8000:8000 fireguard-api:base
+            --security-opt no-new-privileges -p 8000:8000 -p 9090:9090 fireguard-api:base
           for _ in $(seq 60); do
             curl -fs http://127.0.0.1:8000/health && break
             sleep 2
@@ -119,6 +121,46 @@ jobs:
           ready="$(curl -s -o ready.json -w '%{http_code}' http://127.0.0.1:8000/ready)"
           cat ready.json
           test "$ready" = 503
+          # /metrics only on the metrics port (image default FIREGUARD_METRICS_PORT=9090).
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/metrics)" = 404
+          curl -fs http://127.0.0.1:9090/metrics | grep -x 'fireguard_model_ready 0.0'
       - name: Container logs
         if: always()
         run: docker logs api || true
+
+  drift-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the drift job image (no reference)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: drift-base
+          tags: fireguard-drift:base
+          load: true
+          push: false
+          cache-from: type=gha,scope=drift
+          cache-to: type=gha,mode=max,scope=drift
+      - name: Image vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: fireguard-drift:base
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Without a reference the job fails cleanly (read-only, no capabilities)
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+            fireguard-drift:base python -c "import evidently, serving.drift"
+          if docker run --rm --read-only --tmpfs /tmp --cap-drop ALL fireguard-drift:base > out.json; then
+            echo "::error::the drift job succeeded without a reference"; exit 1
+          fi
+          cat out.json
+          jq -e '.status == "error"' out.json

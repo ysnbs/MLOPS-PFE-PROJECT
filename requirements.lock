@@ -114,6 +114,7 @@ pluggy==1.7.0
 polars==1.44.2
 polars-runtime-32==1.44.2
 prettytable==3.19.0
+prometheus_client==0.26.0
 prompt_toolkit==3.0.53
 propcache==0.5.4
 protobuf==7.36.2

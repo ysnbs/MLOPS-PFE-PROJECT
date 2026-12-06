@@ -12,6 +12,7 @@ COMMANDS = {
     "train": "stage: train YOLO, log to MLflow, write models/candidate",
     "evaluate": "stage: test-set accuracy at the alert threshold + CPU latency",
     "gate": "stage: quality gate; exits non-zero when the model is rejected",
+    "drift-reference": "stage: val-split feature rows of the candidate (drift baseline)",
     "register": "register a gated candidate in the MLflow registry",
     "promote": "point the champion alias at registered VERSION",
     "infer": "run the candidate (or --weights) on --source",
@@ -78,6 +79,10 @@ def main() -> None:
         from src.gates import run_gate
 
         run_gate(config)
+    elif args.command == "drift-reference":
+        from src.drift_reference import build_reference
+
+        build_reference(config)
     elif args.command == "register":
         from src.registry import register_candidate
 
