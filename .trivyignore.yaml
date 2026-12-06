@@ -1,4 +1,5 @@
-# Trivy ignore list for the FireGuard API image (scripts/build_image.ps1, container.yml).
+# Trivy ignore list for the FireGuard API image (scripts/build_image.ps1, container.yml) and the
+# training lock file requirements.lock (container.yml, job scan-training-lock).
 # Policy: ignore a HIGH/CRITICAL finding only when bumping a pin cannot fix it. Every entry
 # needs `id`, `statement` (why it is not exploitable here, or that no fix exists) and
 # `expired_at` at most 90 days ahead, so each exception is re-reviewed.
