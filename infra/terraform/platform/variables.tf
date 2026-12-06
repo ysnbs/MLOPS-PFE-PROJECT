@@ -34,6 +34,30 @@ variable "sealed_secrets_chart_version" {
   default     = "2.22.0"
 }
 
+variable "kube_prometheus_stack_chart_version" {
+  description = "kube-prometheus-stack chart version (prometheus-community); 94.5.0 = operator v0.95.2, Prometheus v3.16.0, Grafana 13.3.2."
+  type        = string
+  default     = "94.5.0"
+}
+
+variable "loki_chart_version" {
+  description = "loki chart version (grafana); 7.7.0, run in SingleBinary mode."
+  type        = string
+  default     = "7.7.0"
+}
+
+variable "alloy_chart_version" {
+  description = "alloy chart version (grafana); 1.16.0 = Alloy v1.22.0 (log shipper; Promtail is EOL)."
+  type        = string
+  default     = "1.16.0"
+}
+
+variable "pushgateway_chart_version" {
+  description = "prometheus-pushgateway chart version (prometheus-community); 3.11.2 = Pushgateway v1.11.4."
+  type        = string
+  default     = "3.11.2"
+}
+
 variable "environments" {
   description = "Application namespaces with their quota (sized for a CPU YOLO API on a laptop)."
   type = map(object({

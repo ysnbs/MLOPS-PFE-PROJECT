@@ -34,5 +34,24 @@ spec:
     # (owned by the SealedSecret), never by Argo CD: Secret is deliberately not listed.
     - group: bitnami.com
       kind: SealedSecret
+    # Monitoring (chart values monitoring.enabled / drift.enabled): scrape config and alert rules
+    # for the Prometheus Operator, the drift CronJob and its report volume.
+    - group: monitoring.coreos.com
+      kind: ServiceMonitor
+    - group: monitoring.coreos.com
+      kind: PrometheusRule
+    - group: batch
+      kind: CronJob
+    - group: ""
+      kind: PersistentVolumeClaim
   orphanedResources:
     warn: true
+    # Alloy's log-reading Role/RoleBinding (monitoring stack, Terraform) live in staging/prod
+    # but are not Argo CD's: expected, not drift.
+    ignore:
+      - group: rbac.authorization.k8s.io
+        kind: Role
+        name: alloy
+      - group: rbac.authorization.k8s.io
+        kind: RoleBinding
+        name: alloy

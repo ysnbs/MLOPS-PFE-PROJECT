@@ -48,9 +48,15 @@ spec:
             - name: http
               containerPort: 8000
               protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
           env:
             - name: FIREGUARD_TORCH_THREADS
               value: {{ include "fireguard-api.torchThreads" . | quote }}
+            # /metrics on its own port: never routed by the ingress (see networkpolicy.yaml).
+            - name: FIREGUARD_METRICS_PORT
+              value: {{ .Values.metrics.port | quote }}
             {{- if .Values.apiKey.sealed }}
             # A file, not the key itself: invisible in `kubectl describe` and env dumps.
             - name: FIREGUARD_API_KEY_FILE

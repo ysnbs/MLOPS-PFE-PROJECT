@@ -11,8 +11,8 @@ d'usage et les objectifs dans [USE_CASE.md](USE_CASE.md).
 |---|---|---|
 | **Données** | Jeu de données versionné, test figé | `data/`, `contracts/test_set_manifest.json`, `.dvc/` |
 | **Pipeline ML** | Valider → entraîner → évaluer → gate → registry | `src/`, `main.py`, `dvc.yaml`, `config/`, `reports/` |
-| **Service** | API FastAPI qui sert le modèle | `serving/`, `Dockerfile`, `requirements/serving*` |
-| **Plateforme** | Cluster k3d, Argo CD, Sealed Secrets | `infra/` |
+| **Service** | API FastAPI qui sert le modèle (+ métriques, job de dérive) | `serving/`, `Dockerfile`, `requirements/serving*`, `requirements/drift*` |
+| **Plateforme** | Cluster k3d, Argo CD, Sealed Secrets, monitoring (Prometheus, Grafana, Loki) | `infra/` |
 | **Déploiement GitOps** | Chart Helm + applications Argo CD staging/prod | `deploy/` |
 
 Autour : `tests/` (tests unitaires), `scripts/` (commandes PowerShell),
@@ -26,6 +26,7 @@ Autour : `tests/` (tests unitaires), `scripts/` (commandes PowerShell),
 | `models/base/yolo11s.pt` | poids YOLO pré-entraînés | DVC (`models/base/yolo11s.pt.dvc`) |
 | `models/candidate/` | modèle entraîné + `model_card.json` | DVC (sortie de l'étape `train`) |
 | `reports/plots/` | graphiques train/éval | DVC (sorties de `train` et `evaluate`) |
+| `reports/drift_reference.csv` | référence de dérive (split val vu par le candidat) | DVC (sortie de `drift_reference`) |
 | `runs/` | sorties brutes d'Ultralytics | brouillon, ignoré |
 | `build/model/` | modèle exporté pour l'image Docker | `main.py export-model` |
 | `venv/` | environnement Python de dev | local |
@@ -41,12 +42,12 @@ Autour : `tests/` (tests unitaires), `scripts/` (commandes PowerShell),
 ```text
 fire_detect_model/
 ├── main.py                      Point d'entrée CLI : une commande par étape/outil (voir §3)
-├── dvc.yaml                     Pipeline DVC : validate_data → train → evaluate → gate
+├── dvc.yaml                     Pipeline DVC : validate_data → train → evaluate / drift_reference → gate
 ├── dvc.lock                     (créé au 1er `dvc repro`) hash exact de chaque entrée/sortie
 ├── pyproject.toml               Config ruff (lint), vulture (code mort), pytest
 ├── requirements.txt             Dépendances directes du venv de dev
 ├── requirements.lock            Versions exactes du venv de dev (Windows, torch CUDA)
-├── Dockerfile                   Image API : étapes deps → base (sans modèle) → model
+├── Dockerfile                   Images API (base → model) et job de dérive (drift-base → drift)
 ├── .dockerignore                Liste blanche : seuls les fichiers copiés par le Dockerfile
 ├── .trivyignore.yaml            Exceptions Trivy (vide ; politique : raison + expiration ≤ 90 j)
 ├── .pre-commit-config.yaml      Mêmes contrôles qu'en CI avant chaque commit
@@ -78,6 +79,7 @@ fire_detect_model/
 │   ├── eval.json                Sortie de evaluate : précision/rappel par classe au seuil, mAP
 │   ├── latency.json             Sortie de evaluate : latence CPU p50/p95, débit
 │   ├── gate.json                Sortie de gate : verdict + chaque contrôle avec son seuil
+│   ├── drift_reference.json     Sortie de drift_reference : sha256 du modèle et du CSV, moyennes
 │   └── pr_report.md             (CI) commentaire de PR rendu par src/pr_report.py
 │
 ├── src/                         CODE DU PIPELINE (package Python)
@@ -95,6 +97,9 @@ fire_detect_model/
 │   ├── registry.py              register (→ @candidate) et promote (→ @champion) dans MLflow
 │   ├── release.py               export-model : registry MLflow → build/model (+ release.json)
 │   ├── tuning.py                tune : recherche Optuna sur un sous-ensemble stratifié train/val
+│   ├── features.py              Caractéristiques par image (taille, luminosité, contraste, boîtes) :
+│   │                            UNE implémentation pour le log de l'API et la référence de dérive
+│   ├── drift_reference.py       ÉTAPE drift_reference : features du split val (jamais test) + vérif
 │   ├── inference.py             infer : prédiction en ligne de commande
 │   └── pr_report.py             CI : rapport de PR, images, statut `quality-gate`
 │
@@ -102,13 +107,16 @@ fire_detect_model/
 │   ├── settings.py              Paramètres lus depuis l'env (FIREGUARD_*), clé d'API
 │   ├── schemas.py               Schémas Pydantic des réponses (Detection, Metadata, Ready…)
 │   ├── model.py                 Chargement du modèle : vérif sha256 + auto-test du contrat
-│   ├── app.py                   create_app() : /health, /ready, /metadata, /predict, /dashboard, auth X-API-Key
+│   ├── app.py                   create_app() : /health, /ready, /metadata, /predict, /dashboard, /metrics, auth X-API-Key
+│   ├── metrics.py               Métriques Prometheus (registre par app) + ligne JSON par prédiction
+│   ├── drift.py                 Job de dérive (CronJob, image drift) : Loki → Evidently → Pushgateway
 │   └── static/                  Dashboard caméra (HTML/CSS/JS sans CDN) : webcam → /predict → boîtes + alerte
 │
 ├── requirements/                VERROUS DE L'IMAGE ET DE LA CI (avec hash)
 │   ├── serving.in               Dépendances de l'API (torch CPU, opencv headless…)
 │   ├── serving-overrides.txt    Retire opencv-python et nvidia-ml-py tirés par ultralytics
 │   ├── serving.txt              Verrou Linux avec hash → installé dans l'image Docker
+│   ├── drift.in / drift.txt     Dépendances du job de dérive (Evidently, sans torch) → image drift
 │   ├── test.in                  Dépendances des tests (sans torch)
 │   └── test.txt                 Verrou avec hash → installé par ci.yml
 │
@@ -120,17 +128,19 @@ fire_detect_model/
 │   ├── test_release.py          Export d'un modèle + vérif sha256
 │   ├── test_tuning.py           Échantillon stratifié, sous-ensembles sans test, score, empreinte
 │   ├── test_serving.py          API : codes HTTP, auth, limites, refus des poids altérés
+│   ├── test_metrics.py          /metrics sans clé, compteurs, labels = gabarits de route, ligne JSON
+│   ├── test_drift.py            Features partagées, étape drift_reference (modèle factice), job de dérive (Loki simulé)
 │   ├── test_locks.py            Verrous : torch CPU, pas de nvidia, tout est hashé
-│   └── test_deploy.py           Chart Helm, Argo CD, NetworkPolicy, RBAC, secrets scellés
+│   └── test_deploy.py           Chart Helm, Argo CD, NetworkPolicy, RBAC, secrets scellés, monitoring
 │
 ├── scripts/                     COMMANDES (PowerShell, depuis la racine du dépôt)
 │   ├── setup_mlops.ps1          Crée C:\mlops (cache, remote, MLflow) et le venv du runner
 │   ├── start_mlflow.ps1         Démarre le serveur MLflow sur 127.0.0.1:5000
 │   ├── lock_deps.ps1            Régénère requirements/serving.txt et test.txt (uv, hash)
-│   ├── build_image.ps1          export-model → docker build → Trivy → smoke test
+│   ├── build_image.ps1          export-model → docker build → Trivy → smoke test (+ image drift)
 │   ├── smoke_test_container.ps1 Teste un conteneur local (lecture seule, 401/413/415…)
 │   ├── cluster.ps1              up | status | down | backup-key | restore-key du cluster k3d
-│   ├── publish_image.ps1        Pousse fireguard-api:vN vers le registry du cluster
+│   ├── publish_image.ps1        Pousse fireguard-api:vN (et fireguard-drift:vN) vers le registry du cluster
 │   ├── seal_secret.ps1          Génère la clé d'API et l'écrit chiffrée dans values-<env>.yaml
 │   ├── release.ps1              Change image.tag de staging/prod (prod : seulement après staging)
 │   ├── smoke_test_env.ps1       Teste staging ou prod via l'ingress (avec la clé d'API)
@@ -148,6 +158,9 @@ fire_detect_model/
 │           ├── namespaces.tf    staging, prod (+ quotas, LimitRange, Pod Security restricted)
 │           ├── argocd.tf        Argo CD + projet bootstrap + application racine (app-of-apps)
 │           ├── sealed-secrets.tf Contrôleur Sealed Secrets
+│           ├── monitoring.tf    kube-prometheus-stack, Loki, Alloy, Pushgateway, dashboard (ns monitoring)
+│           ├── values/kube-prometheus-stack.yaml, loki.yaml, alloy.yaml, pushgateway.yaml
+│           ├── dashboards/fireguard-api.json  Dashboard Grafana « FireGuard API » (provisionné)
 │           ├── manifests/argocd-default-project.yaml  Verrouille le projet `default` d'Argo CD
 │           ├── values/argocd.yaml / argocd-bootstrap.yaml.tftpl  Valeurs des charts
 │           └── .terraform.lock.hcl  Versions exactes des providers
@@ -163,18 +176,20 @@ fire_detect_model/
 │       ├── values-staging.yaml  Tag d'image de staging + clé d'API scellée de staging
 │       ├── values-prod.yaml     Tag d'image de prod + clé d'API scellée de prod (2 réplicas)
 │       └── templates/           deployment, service, serviceaccount, ingress, networkpolicy,
-│                                sealedsecret, pdb, _helpers.tpl, NOTES.txt
+│                                sealedsecret, pdb, servicemonitor, prometheusrule,
+│                                drift-cronjob (CronJob + PVC + NetworkPolicy), _helpers.tpl, NOTES.txt
 │
 ├── .github/workflows/           CI/CD
 │   ├── ci.yml                   Tests unitaires (cloud GitHub), à chaque push/PR
 │   ├── ml-pipeline.yml          Pipeline ML sur le runner GPU : branche yassine et main
 │   ├── pr-report.yml            Poste le rapport ML à l'ouverture d'une PR
-│   ├── container.yml            Build de l'image `base` + scans Trivy (image, requirements/, requirements.lock)
-│   └── infra.yml                terraform fmt/validate, helm lint, kubeconform
+│   ├── container.yml            Build des images `base` et `drift-base` + scans Trivy (images, requirements/, requirements.lock)
+│   └── infra.yml                terraform fmt/validate, helm lint, kubeconform, promtool, JSON du dashboard
 │
 └── docs/
     ├── USE_CASE.md              Cas d'usage, dataset, test figé, objectifs (gates)
     ├── PIPELINE.md              Mode d'emploi : commandes, CI, image, cluster, sécurité
+    ├── MONITORING.md            Métriques, dashboards, alertes, dérive, accès Grafana/Prometheus/Loki
     └── ARCHITECTURE.md          Ce document
 ```
 
@@ -189,6 +204,7 @@ fire_detect_model/
 | `train` | `src/train.py` | `dvc repro` (étape `train`) |
 | `evaluate` | `src/evaluate.py` | `dvc repro` (étape `evaluate`) |
 | `gate` | `src/gates.py` | `dvc repro` (étape `gate`) |
+| `drift-reference` | `src/drift_reference.py` | `dvc repro` (étape `drift_reference`) |
 | `register` | `src/registry.py` | CI après merge sur `main` |
 | `promote N` | `src/registry.py` | toi (décision de mise en prod) |
 | `export-model --ref …` | `src/release.py` | `scripts/build_image.ps1` |
@@ -205,13 +221,14 @@ Flèche = « importe ». Les modules du bas sont la base partagée (règle de
 
 ```mermaid
 graph TD
-    main[main.py] --> data_prepare & data_checks & train & evaluate & gates & registry & release & inference
+    main[main.py] --> data_prepare & data_checks & train & evaluate & gates & registry & release & inference & drift_reference
 
     subgraph Étapes du pipeline
         data_checks[data_checks.py]
         train[train.py]
         evaluate[evaluate.py]
         gates[gates.py]
+        drift_reference[drift_reference.py]
     end
     subgraph Outils
         data_prepare[data_prepare.py]
@@ -227,10 +244,15 @@ graph TD
         dataset[dataset.py]
         tracking[tracking.py]
         contract[contract.py]
+        features[features.py]
     end
     subgraph API
-        app[serving/app.py] --> smodel[serving/model.py] & schemas[serving/schemas.py] & settings[serving/settings.py]
+        app[serving/app.py] --> smodel[serving/model.py] & schemas[serving/schemas.py] & settings[serving/settings.py] & smetrics[serving/metrics.py]
         smodel --> schemas & settings
+        smetrics --> schemas
+    end
+    subgraph Job de dérive
+        sdrift[serving/drift.py]
     end
 
     gates --> evaluate & data_checks & contract
@@ -239,6 +261,10 @@ graph TD
     train & evaluate & gates & registry & release & inference & pr_report & data_checks & contract --> utils
     train & evaluate & gates & registry & release & inference & pr_report & data_checks & contract --> paths
     smodel --> contract & utils & paths
+    app & smetrics & drift_reference --> features
+    drift_reference --> dataset & utils & paths
+    registry & release --> drift_reference
+    sdrift --> utils & paths
     settings --> paths
     utils --> paths --> config
     dataset & data_prepare & inference & train & evaluate & data_checks --> config
@@ -250,8 +276,12 @@ Points importants :
 - **`tracking.py`** est le seul endroit qui parle à MLflow (connexion, reprise d'un run, registry).
 - **`contract.py`** est partagé entre le **gate** (avant d'enregistrer un modèle) et l'**API**
   (auto-test au démarrage) : le modèle servi respecte forcément le contrat vérifié.
-- **`serving/`** n'importe que 4 fichiers de `src/` (`config`, `paths`, `utils`, `contract`) :
-  ce sont les seuls copiés dans l'image Docker, qui ne contient ni MLflow ni code d'entraînement.
+- **`serving/`** n'importe que 5 fichiers de `src/` (`config`, `paths`, `utils`, `contract`,
+  `features`) : ce sont les seuls copiés dans l'image Docker, qui ne contient ni MLflow ni code
+  d'entraînement. L'image `drift` contient `serving/drift.py`, Evidently et `config`/`paths`/`utils`,
+  mais ni torch ni l'API.
+- **`features.py`** est partagé entre l'**API** (ligne de log par prédiction) et l'étape
+  **drift_reference** : la référence et la production sont calculées par le même code.
 - `tests/test_dvc_deps.py` vérifie automatiquement que `dvc.yaml` déclare tous ces imports.
 
 ## 5. Flux de données du pipeline ML (`dvc.yaml`)
@@ -278,6 +308,10 @@ graph LR
     MLF -. métriques du @champion .-> G
     G --> R4[reports/gate.json]
     G -. tag gate=passed/failed .-> MLF
+    MC --> DR[drift_reference<br/>drift_reference.py]
+    D --> DR
+    DR --> R5[reports/drift_reference.csv + .json]
+    R5 --> REG
     R4 --> REG[register<br/>registry.py, CI sur main]
     REG -. version + @candidate .-> MLF
 ```
@@ -311,7 +345,10 @@ Dans le cluster, une version de l'API se compose de :
 - `values-<env>.yaml` → **quel** tag d'image tourne et la clé d'API **scellée** ;
 - `templates/sealedsecret.yaml` → le contrôleur Sealed Secrets le déchiffre en `Secret`,
   monté en fichier dans le pod (`FIREGUARD_API_KEY_FILE`) ;
-- `templates/networkpolicy.yaml` → seul Traefik (ingress) peut joindre le pod ;
+- `templates/networkpolicy.yaml` → seul Traefik (ingress) peut joindre le port http, seul
+  Prometheus (namespace `monitoring`) le port des métriques ;
+- `templates/servicemonitor.yaml`, `prometheusrule.yaml`, `drift-cronjob.yaml` → scrape, alertes
+  et job de dérive (voir [MONITORING.md](MONITORING.md)) ;
 - `deploy/argocd/apps/project.yaml` → limite ce qu'Argo CD a le droit de créer.
 
 ## 7. CI/CD : qui déclenche quoi
@@ -343,3 +380,6 @@ d'une PR dont le modèle est rejeté (une fois la protection de `main` activée)
 | revenir en arrière | `git revert` du commit de release | Argo CD redéploie l'ancienne version |
 | ajouter une dépendance à l'image | `requirements/serving.in` puis `lock_deps.ps1` | nouveau verrou avec hash |
 | changer la taille du cluster / les quotas | `infra/k3d/cluster.yaml`, `infra/terraform/platform/namespaces.tf` | `cluster.ps1 up` |
+| changer un seuil d'alerte | `values.yaml` / `values-<env>.yaml` (`monitoring.alerts`) | Argo CD met à jour la PrometheusRule |
+| activer le job de dérive | `values-<env>.yaml` (`drift.enabled`) après `publish_image.ps1` | CronJob créé par Argo CD |
+| modifier le dashboard Grafana | `infra/terraform/platform/dashboards/fireguard-api.json` | `cluster.ps1 up` |

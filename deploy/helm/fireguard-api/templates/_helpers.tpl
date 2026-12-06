@@ -43,3 +43,18 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{- max $n 1 -}}
 {{- end -}}
 {{- end -}}
+
+{{/* Drift job pods: their own name label, so the API's NetworkPolicy and Service never select them. */}}
+{{- define "fireguard-api.driftSelectorLabels" -}}
+app.kubernetes.io/name: {{ include "fireguard-api.name" . }}-drift
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "fireguard-api.driftLabels" -}}
+{{ include "fireguard-api.driftSelectorLabels" . }}
+app.kubernetes.io/component: drift
+app.kubernetes.io/version: {{ .Values.image.tag | quote }}
+app.kubernetes.io/part-of: fireguard
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
+{{- end -}}

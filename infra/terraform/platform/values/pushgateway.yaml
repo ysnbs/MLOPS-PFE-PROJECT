@@ -1,0 +1,29 @@
+# Prometheus Pushgateway: where the drift CronJob (serving/drift.py) leaves its last result.
+# A batch job ends before Prometheus could scrape it; the Pushgateway keeps the latest push per
+# group (job="fireguard-drift", namespace=<env>) and Prometheus scrapes it (honor_labels, so the
+# pushed namespace label is kept). No persistence: a restart forgets the last result until the
+# next run (the FireGuardDriftJobStale alert covers a job that stops running).
+fullnameOverride: pushgateway
+
+resources:
+  requests: { cpu: 5m, memory: 16Mi }
+  limits: { cpu: 100m, memory: 64Mi }
+
+automountServiceAccountToken: false
+
+securityContext:
+  fsGroup: 65534
+  runAsUser: 65534
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+serviceMonitor:
+  enabled: true
+  namespace: monitoring
+  honorLabels: true

@@ -13,3 +13,8 @@ spec:
       port: {{ .Values.service.port }}
       targetPort: http
       protocol: TCP
+    # Scraped by Prometheus (servicemonitor.yaml); the Ingress only routes the http port.
+    - name: metrics
+      port: {{ .Values.metrics.port }}
+      targetPort: metrics
+      protocol: TCP

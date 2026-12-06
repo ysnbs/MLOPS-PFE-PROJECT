@@ -1,0 +1,9 @@
+# Drift job image (Dockerfile target `drift`, Linux x86_64, Python 3.13): Evidently, no torch.
+# Kept out of the API image on purpose: Evidently brings pandas, scipy, scikit-learn,
+# statsmodels, plotly, nltk and a web server (litestar/uvicorn) the API never needs.
+# Lock: scripts/lock_deps.ps1 -> requirements/drift.txt (hashes; installed with --require-hashes).
+evidently==0.7.23
+# Evidently 0.7.23 imports a private pandas API removed in pandas 3 (infer_dtype_from_object).
+pandas<3
+prometheus-client==0.26.0
+pyyaml

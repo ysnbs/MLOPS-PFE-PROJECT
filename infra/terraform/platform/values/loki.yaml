@@ -1,0 +1,72 @@
+# Loki in monolithic mode (one "single binary" pod), filesystem storage on a small local-path
+# volume, 3-day retention, no gateway/caches/canary. Receives the pod logs of staging and prod
+# from Alloy; the drift job reads the prediction lines back (serving/drift.py).
+#   API (in cluster): http://loki.monitoring.svc:3100     UI: Grafana -> Explore -> Loki
+fullnameOverride: loki
+deploymentMode: SingleBinary
+
+loki:
+  auth_enabled: false  # single tenant; reachable only inside the cluster
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2024-04-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  limits_config:
+    retention_period: 72h
+    ingestion_rate_mb: 4
+    ingestion_burst_size_mb: 8
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
+  analytics:
+    reporting_enabled: false
+  podSecurityContext:
+    fsGroup: 10001
+    runAsGroup: 10001
+    runAsNonRoot: true
+    runAsUser: 10001
+    seccompProfile:
+      type: RuntimeDefault
+
+rbac:
+  namespaced: true  # the (empty) role stays in the namespace
+
+singleBinary:
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { cpu: 500m, memory: 512Mi }
+  persistence:
+    enabled: true
+    size: 2Gi
+    storageClass: local-path
+
+# Simple-scalable / distributed components: none.
+write:
+  replicas: 0
+backend:
+  replicas: 0
+read:
+  replicas: 0
+gateway:
+  enabled: false
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false
+sidecar:
+  rules:
+    enabled: false

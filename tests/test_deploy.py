@@ -1,5 +1,6 @@
 """GitOps manifests: env values, Argo CD project/applications and chart hardening (YAML only)."""
 
+import json
 import re
 from pathlib import Path
 
@@ -79,6 +80,10 @@ CHART_KINDS = {
     ("policy", "PodDisruptionBudget"),
     ("networking.k8s.io", "NetworkPolicy"),
     ("bitnami.com", "SealedSecret"),
+    ("monitoring.coreos.com", "ServiceMonitor"),
+    ("monitoring.coreos.com", "PrometheusRule"),
+    ("batch", "CronJob"),
+    ("", "PersistentVolumeClaim"),
 }
 RBAC_KINDS = {"Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding"}
 # Where scripts/seal_secret.ps1 keeps the plaintext keys (outside the repo; absent in CI).
@@ -162,3 +167,104 @@ def test_platform_components_have_requests_and_limits():
         assert resources["requests"] and resources["limits"], component
     sealed_secrets = (PLATFORM / "sealed-secrets.tf").read_text(encoding="utf-8")
     assert "requests" in sealed_secrets and "limits" in sealed_secrets
+
+
+# --- monitoring ---------------------------------------------------------------------------
+
+
+def test_metrics_port_is_separate_and_only_open_to_prometheus():
+    values = load(CHART / "values.yaml")
+    assert values["metrics"]["port"] != 8000
+    deployment = (CHART / "templates" / "deployment.yaml").read_text(encoding="utf-8")
+    assert "FIREGUARD_METRICS_PORT" in deployment and "name: metrics" in deployment
+    ingress = (CHART / "templates" / "ingress.yaml").read_text(encoding="utf-8")
+    assert "name: http" in ingress and "metrics" not in ingress
+    policy = (CHART / "templates" / "networkpolicy.yaml").read_text(encoding="utf-8")
+    assert "port: metrics" in policy and ".Values.monitoring.namespace" in policy
+    assert values["monitoring"]["namespace"] == "monitoring"
+    assert values["monitoring"]["prometheusPodLabels"] == {"app.kubernetes.io/name": "prometheus"}
+
+
+def test_monitoring_objects_are_opt_in_and_on_in_both_envs():
+    assert load(CHART / "values.yaml")["monitoring"]["enabled"] is False  # CRDs may be absent
+    assert load(CHART / "values.yaml")["drift"]["enabled"] is False  # needs the drift image
+    for env in ENVS:
+        assert load(CHART / f"values-{env}.yaml")["monitoring"]["enabled"] is True
+
+
+def test_alert_thresholds_come_from_values():
+    template = (CHART / "templates" / "prometheusrule.yaml").read_text(encoding="utf-8")
+    compared = re.findall(r"(?:[<>]=?|==)\s*([0-9][0-9.]*)", template)
+    assert set(compared) <= {"0", "1"}, compared  # only "== 0", "== 1", "> 0" literals
+    alerts = load(CHART / "values.yaml")["monitoring"]["alerts"]
+    for key in alerts:
+        if key != "enabled":
+            assert f"$a.{key}." in template, key
+
+
+def test_drift_job_is_restricted_and_isolated():
+    template = (CHART / "templates" / "drift-cronjob.yaml").read_text(encoding="utf-8")
+    for setting in (
+        "readOnlyRootFilesystem: true",
+        "runAsNonRoot: true",
+        "allowPrivilegeEscalation: false",
+        'drop: ["ALL"]',
+        "automountServiceAccountToken: false",
+        "type: RuntimeDefault",
+        "kind: NetworkPolicy",
+        "- Egress",
+        "concurrencyPolicy: Forbid",
+    ):
+        assert setting in template, setting
+    drift = load(CHART / "values.yaml")["drift"]
+    assert drift["resources"]["requests"] and drift["resources"]["limits"]
+    assert drift["image"]["tag"] == ""  # default: the API's tag = the same model version
+    helpers = (CHART / "templates" / "_helpers.tpl").read_text(encoding="utf-8")
+    assert '{{ include "fireguard-api.name" . }}-drift' in helpers  # not selected as API pods
+
+
+DASHBOARD = PLATFORM / "dashboards" / "fireguard-api.json"
+SERVING = ROOT / "serving"
+
+
+def test_dashboard_uses_provisioned_datasources_and_real_metrics():
+    dashboard = json.loads(DASHBOARD.read_text(encoding="utf-8"))
+    assert dashboard["uid"] == "fireguard-api"
+    sources = (SERVING / "metrics.py").read_text("utf-8") + (SERVING / "drift.py").read_text(
+        "utf-8"
+    )
+    exprs = []
+    for panel in dashboard["panels"]:
+        if panel["type"] == "row":
+            continue
+        assert panel["datasource"]["uid"] in {"prometheus", "loki"}, panel["title"]
+        exprs += [target["expr"] for target in panel["targets"]]
+    names = {m for e in exprs for m in re.findall(r"fireguard_[a-z_]+", e)}
+    assert names
+    for name in names:
+        base = re.sub(r"_(total|bucket|sum|count)$", "", name)
+        assert f'"{base}"' in sources, f"dashboard uses {name}, not defined in serving/"
+
+
+def test_monitoring_stack_is_pinned_and_sized():
+    variables = (PLATFORM / "variables.tf").read_text(encoding="utf-8")
+    for chart in ("kube_prometheus_stack", "loki", "alloy", "pushgateway"):
+        assert re.search(
+            rf'variable "{chart}_chart_version"[^}}]*default\s*=\s*"\d+\.\d+\.\d+"', variables
+        )
+    kps = load(PLATFORM / "values" / "kube-prometheus-stack.yaml")
+    assert kps["prometheus"]["prometheusSpec"]["retention"]
+    for component in (
+        kps["prometheus"]["prometheusSpec"],
+        kps["alertmanager"]["alertmanagerSpec"],
+        kps["prometheusOperator"],
+        kps["grafana"],
+        kps["kube-state-metrics"],
+        kps["prometheus-node-exporter"],
+        load(PLATFORM / "values" / "loki.yaml")["singleBinary"],
+        load(PLATFORM / "values" / "alloy.yaml")["alloy"],
+        load(PLATFORM / "values" / "pushgateway.yaml"),
+    ):
+        assert component["resources"]["requests"] and component["resources"]["limits"]
+    assert "adminPassword" not in kps["grafana"]  # generated in-cluster, never in Git
+    assert kps["alertmanager"]["config"]["route"]["receiver"] == "null"

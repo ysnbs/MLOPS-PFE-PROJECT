@@ -69,6 +69,113 @@ networkPolicy:
     podLabels:
       k8s-app: kube-dns
 
+# Prometheus metrics (/metrics) on their own container port (FIREGUARD_METRICS_PORT): the
+# Service exposes it as "metrics" for the ServiceMonitor, the Ingress never routes to it, and the
+# NetworkPolicy lets only the Prometheus pods of monitoring.namespace reach it.
+metrics:
+  port: 9090
+
+# Prometheus Operator objects (ServiceMonitor, PrometheusRule): need the monitoring stack's CRDs
+# (infra/terraform/platform/monitoring.tf), so off by default. Alert thresholds live here and in
+# values-<env>.yaml, never in the templates. Docs: docs/MONITORING.md "Alerts".
+monitoring:
+  enabled: false
+  namespace: monitoring
+  prometheusPodLabels:
+    app.kubernetes.io/name: prometheus
+  scrapeInterval: 30s
+  alerts:
+    enabled: true
+    apiDown:                 # no API target answering the scrape
+      for: 2m
+    replicasUnavailable:     # fewer ready pods than desired replicas
+      for: 10m
+    errorRatio:              # share of 5xx responses
+      threshold: 0.05
+      for: 5m
+    latencyP95:              # /predict p95, whole request, seconds
+      seconds: 1.0
+      for: 10m
+    restarts:                # container restarts within window
+      count: 3
+      window: 30m
+    cpuLimitRatio:           # CPU used / CPU limit
+      threshold: 0.9
+      for: 15m
+    memoryLimitRatio:        # working set / memory limit
+      threshold: 0.9
+      for: 10m
+    alertRatio:              # alerts / predictions over window
+      max: 0.5               # absolute ceiling
+      baselineFactor: 3      # or this many times the ratio over baselineWindow
+      baselineWindow: 1d
+      window: 1h
+      minPredictions: 20     # ignored below this many predictions in window
+      for: 15m
+    alertsAbsent:            # predictions keep coming but no alert at all for window
+      enabled: false
+      window: 24h
+      minPredictions: 200
+      for: 30m
+    noPredictions:           # no prediction at all for window
+      enabled: false
+      window: 1h
+      for: 15m
+    modelVersion:            # served model != the version in image.tag
+      for: 10m
+    drift:                   # fireguard_drift_detected from the drift job (drift.enabled)
+      for: 0m
+      staleAfterHours: 26    # no drift result newer than this (job failing or not scheduled)
+
+# Drift job (CronJob, python -m serving.drift): compares the last windowHours of prediction log
+# lines (Loki) with the model's val-split reference baked into the drift image, pushes
+# fireguard_drift_* to the Pushgateway, keeps the last keepReports Evidently HTML reports on a
+# small volume. The drift image (scripts/build_image.ps1, publish_image.ps1) must exist for the
+# tag, so off by default.
+drift:
+  enabled: false
+  image:
+    repository: fireguard-registry:5005/fireguard-drift
+    tag: ""            # empty = image.tag: the reference of exactly the served model version
+    pullPolicy: IfNotPresent
+  schedule: "15 */6 * * *"
+  windowHours: 24
+  minRows: 200         # below: "insufficient data", no verdict
+  driftShare: 0.5      # dataset drift when this share of the features drifted
+  # Features compared (empty = every reference column). width/height are left out: clients
+  # send their own resolution (the dashboard webcam: long side <= 640 px), so they would "drift"
+  # by design; they stay in the log, the reference and the dashboard. Names must exist in the
+  # reference (src/features.py: n_boxes, count_<class>, max_conf_<class>) or the job fails.
+  columns:
+    - brightness
+    - contrast
+    - n_boxes
+    - count_smoke
+    - max_conf_smoke
+    - count_fire
+    - max_conf_fire
+  keepReports: 14
+  reportsStorage: 256Mi
+  storageClassName: local-path
+  activeDeadlineSeconds: 900
+  loki:
+    url: http://loki.monitoring.svc:3100
+    port: 3100
+    podLabels:
+      app.kubernetes.io/name: loki
+  pushgateway:
+    url: http://pushgateway.monitoring.svc:9091
+    port: 9091
+    podLabels:
+      app.kubernetes.io/name: prometheus-pushgateway
+  resources:
+    requests:
+      cpu: 100m
+      memory: 384Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
 # /tmp is the only writable path (root filesystem is read-only); uploads are <= 10 MiB.
 tmpSizeLimit: 256Mi
 

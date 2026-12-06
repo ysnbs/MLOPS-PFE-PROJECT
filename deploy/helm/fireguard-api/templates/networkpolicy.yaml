@@ -1,7 +1,8 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $np := .Values.networkPolicy }}
-# Default deny (both directions) for the API pods, with two exceptions: the ingress controller
-# may reach the http port, and the pods may resolve names through cluster DNS.
+# Default deny (both directions) for the API pods, with these exceptions: the ingress controller
+# may reach the http port, Prometheus (monitoring.enabled) the metrics port, and the pods may
+# resolve names through cluster DNS.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -26,6 +27,18 @@ spec:
       ports:
         - port: http
           protocol: TCP
+    {{- if .Values.monitoring.enabled }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.monitoring.namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.monitoring.prometheusPodLabels | nindent 14 }}
+      ports:
+        - port: metrics
+          protocol: TCP
+    {{- end }}
   egress:
     - to:
         - namespaceSelector:

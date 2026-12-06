@@ -1,4 +1,5 @@
-"""FastAPI app: liveness, readiness, model metadata, fire/smoke prediction and a live dashboard.
+"""FastAPI app: liveness, readiness, model metadata, fire/smoke prediction, a live dashboard
+and Prometheus metrics.
 
 Run: uvicorn --factory serving.app:create_app. Everything app-wide (middleware,
 instrumentation) belongs in create_app; the routes live on `router`.
@@ -27,7 +28,11 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from fastapi.security import APIKeyHeader
 from PIL import Image, ImageOps, UnidentifiedImageError
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest, start_http_server
 
+from src.features import image_features
+
+from .metrics import UNMATCHED_ROUTE, Metrics, log_prediction, prediction_record
 from .model import LoadedModel, load_model
 from .schemas import Metadata, PredictResponse, Ready
 from .settings import MIB, Settings
@@ -39,6 +44,7 @@ MULTIPART_OVERHEAD = MIB  # body limit = file limit + room for multipart headers
 STATIC_DIR = Path(__file__).parent / "static"
 STATIC_PREFIX = "/static"
 DASHBOARD_PATH = "/dashboard"
+METRICS_PATH = "/metrics"
 # Self-hosted only (no CDN; the cluster blocks egress), no inline script/style.
 DASHBOARD_HEADERS = {
     "Content-Security-Policy": (
@@ -64,6 +70,10 @@ def get_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
+def get_metrics(request: Request) -> Metrics:
+    return request.app.state.metrics
+
+
 def get_ready_model(request: Request) -> LoadedModel:
     model: LoadedModel = request.app.state.model
     if not model.ready:
@@ -73,6 +83,7 @@ def get_ready_model(request: Request) -> LoadedModel:
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 ReadyModelDep = Annotated[LoadedModel, Depends(get_ready_model)]
+MetricsDep = Annotated[Metrics, Depends(get_metrics)]
 
 API_KEY_HEADER = APIKeyHeader(
     name="X-API-Key",
@@ -140,21 +151,28 @@ def metadata(model: ReadyModelDep, settings: SettingsDep) -> Metadata:
 
 
 @router.post("/predict", dependencies=AUTHENTICATED, responses={401: {}, 413: {}, 415: {}, 503: {}})
-def predict(file: UploadFile, model: ReadyModelDep, settings: SettingsDep) -> PredictResponse:
+def predict(
+    file: UploadFile, model: ReadyModelDep, settings: SettingsDep, metrics: MetricsDep
+) -> PredictResponse:
     """Detect fire and smoke in one JPEG/PNG/WEBP/BMP image."""
     data = file.file.read(settings.max_upload_bytes + 1)
     if len(data) > settings.max_upload_bytes:
         raise too_large("file")
     image = decode_image(data)
+    stats = image_features(image)
 
     start = time.perf_counter()
     detections = model.detector.predict(image)
-    inference_ms = (time.perf_counter() - start) * 1000
+    inference_seconds = time.perf_counter() - start
+    inference_ms = inference_seconds * 1000
 
     threshold = model.metadata.confidence_threshold
+    alert = any(d.confidence >= threshold for d in detections)
+    metrics.observe_prediction(stats, detections, alert, inference_seconds)
+    log_prediction(prediction_record(model.metadata, stats, detections, alert, inference_ms))
     return PredictResponse(
         detections=detections,
-        alert=any(d.confidence >= threshold for d in detections),
+        alert=alert,
         threshold=threshold,
         image_width=image.width,
         image_height=image.height,
@@ -170,6 +188,37 @@ def dashboard() -> FileResponse:
     No API key here: the page is static and holds no secrets; the user types the key in it.
     """
     return FileResponse(STATIC_DIR / "dashboard.html", media_type="text/html")
+
+
+def metrics_page(metrics: MetricsDep) -> Response:
+    """Prometheus text format. No API key: the cluster NetworkPolicy limits who can scrape."""
+    return Response(generate_latest(metrics.registry), media_type=CONTENT_TYPE_LATEST)
+
+
+def route_label(request: Request) -> str:
+    """The matched route template; the static files share one label; anything else is unmatched."""
+    route = request.scope.get("route")
+    if route is not None:
+        return route.path
+    if request.url.path.startswith(STATIC_PREFIX + "/"):
+        return STATIC_PREFIX
+    return UNMATCHED_ROUTE
+
+
+async def record_request(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """Count and time every request, labelled by route template (never the raw path)."""
+    start = time.perf_counter()
+    status = 500  # an exception escaping the app is a 500 for the client
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        request.app.state.metrics.observe_request(
+            route_label(request), request.method, status, time.perf_counter() - start
+        )
 
 
 async def dashboard_headers(
@@ -192,14 +241,25 @@ def create_app(
     Image.MAX_IMAGE_PIXELS = settings.max_pixels
     warnings.simplefilter("error", Image.DecompressionBombWarning)
 
+    metrics = Metrics()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.model = loader(settings)
+        metrics.set_model(app.state.model.metadata, app.state.model.ready)
         if app.state.model.ready:
             logger.info("Model ready: v%s", app.state.model.metadata.model_version)
         else:
             logger.error("Model NOT ready: %s", "; ".join(app.state.model.problems))
-        yield
+        if settings.metrics_port is None:
+            yield
+            return
+        server, _ = start_http_server(settings.metrics_port, registry=metrics.registry)
+        logger.info("Metrics on port %d", server.server_port)
+        try:
+            yield
+        finally:
+            server.shutdown()
 
     app = FastAPI(
         title="FireGuard API",
@@ -208,7 +268,11 @@ def create_app(
         max_body_size=settings.max_upload_bytes + MULTIPART_OVERHEAD,
     )
     app.state.settings = settings
+    app.state.metrics = metrics
     app.include_router(router)
+    if settings.metrics_port is None:
+        app.add_api_route(METRICS_PATH, metrics_page, methods=["GET"], include_in_schema=False)
     app.frontend(STATIC_PREFIX, directory=STATIC_DIR, fallback=None)
     app.middleware("http")(dashboard_headers)
+    app.middleware("http")(record_request)  # added last = outermost: sees every response
     return app

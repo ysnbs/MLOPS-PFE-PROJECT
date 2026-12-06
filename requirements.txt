@@ -10,3 +10,4 @@ dvc
 mlflow
 optuna
 pytest
+prometheus-client

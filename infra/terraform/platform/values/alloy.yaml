@@ -1,0 +1,100 @@
+# Grafana Alloy as the log shipper (Promtail is end-of-life since Loki 3.x).
+# One pod tails the containers of the staging and prod namespaces through the Kubernetes API
+# (loki.source.kubernetes), so it needs no hostPath, no root and no privileged namespace: only
+# get/list/watch on pods and pods/log, granted by Roles in those two namespaces.
+controller:
+  type: deployment
+  replicas: 1
+  volumes:
+    extra:
+      - name: storage
+        emptyDir:
+          sizeLimit: 256Mi
+
+global:
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+
+alloy:
+  enableReporting: false  # no usage stats (the cluster has no business calling home)
+  stabilityLevel: generally-available
+  resources:
+    requests: { cpu: 20m, memory: 96Mi }
+    limits: { cpu: 300m, memory: 256Mi }
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 473
+    runAsGroup: 473
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+    seccompProfile:
+      type: RuntimeDefault
+  # storagePath (/tmp/alloy) is the only writable path: an emptyDir.
+  mounts:
+    extra:
+      - name: storage
+        mountPath: /tmp/alloy
+  configMap:
+    content: |
+      discovery.kubernetes "pods" {
+        role = "pod"
+        namespaces {
+          names = ["staging", "prod"]
+        }
+      }
+
+      // Low-cardinality stream labels: namespace, app, container (pod name kept for debugging).
+      discovery.relabel "pods" {
+        targets = discovery.kubernetes.pods.targets
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          target_label  = "app"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+      }
+
+      loki.source.kubernetes "pods" {
+        targets    = discovery.relabel.pods.output
+        forward_to = [loki.write.default.receiver]
+      }
+
+      loki.write "default" {
+        endpoint {
+          url = "http://loki.monitoring.svc:3100/loki/api/v1/push"
+        }
+      }
+
+configReloader:
+  resources:
+    requests: { cpu: 5m, memory: 16Mi }
+    limits: { cpu: 200m, memory: 48Mi }
+
+crds:
+  create: false  # no PodLogs CRD: the pipeline above is configured in place
+
+rbac:
+  create: true
+  namespaces: [staging, prod]  # Roles there, no ClusterRole
+  rules:
+    - apiGroups: [""]
+      resources: ["pods", "pods/log"]
+      verbs: ["get", "list", "watch"]
+  clusterRules: []
+
+serviceAccount:
+  create: true

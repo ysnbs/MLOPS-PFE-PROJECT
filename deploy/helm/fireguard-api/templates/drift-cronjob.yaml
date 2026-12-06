@@ -1,0 +1,147 @@
+{{- if .Values.drift.enabled }}
+{{- $d := .Values.drift }}
+{{- $name := printf "%s-drift" (include "fireguard-api.fullname" .) }}
+# Drift job (serving/drift.py): Loki prediction lines of the last windowHours vs the reference
+# of the served model version, baked into the drift image of the same tag.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "fireguard-api.driftLabels" . | nindent 4 }}
+spec:
+  schedule: {{ $d.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "fireguard-api.driftLabels" . | nindent 8 }}
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: {{ $d.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "fireguard-api.driftLabels" . | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          # The API's ServiceAccount: no token, no Role (the job only talks HTTP to Loki/Pushgateway).
+          serviceAccountName: {{ include "fireguard-api.fullname" . }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: drift
+              image: "{{ $d.image.repository }}:{{ $d.image.tag | default .Values.image.tag }}"
+              imagePullPolicy: {{ $d.image.pullPolicy }}
+              env:
+                - name: FIREGUARD_DRIFT_LOKI_URL
+                  value: {{ $d.loki.url | quote }}
+                - name: FIREGUARD_DRIFT_PUSHGATEWAY_URL
+                  value: {{ $d.pushgateway.url | quote }}
+                - name: FIREGUARD_DRIFT_SELECTOR
+                  value: {{ printf "{namespace=%q, app=%q, container=\"api\"}" .Release.Namespace (include "fireguard-api.name" .) | quote }}
+                - name: FIREGUARD_DRIFT_NAMESPACE
+                  value: {{ .Release.Namespace | quote }}
+                - name: FIREGUARD_DRIFT_WINDOW_HOURS
+                  value: {{ $d.windowHours | quote }}
+                - name: FIREGUARD_DRIFT_MIN_ROWS
+                  value: {{ $d.minRows | quote }}
+                - name: FIREGUARD_DRIFT_SHARE
+                  value: {{ $d.driftShare | quote }}
+                - name: FIREGUARD_DRIFT_COLUMNS
+                  value: {{ join "," $d.columns | quote }}
+                - name: FIREGUARD_DRIFT_KEEP_REPORTS
+                  value: {{ $d.keepReports | quote }}
+                - name: FIREGUARD_DRIFT_REPORT_DIR
+                  value: /reports
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 10001
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                {{- toYaml $d.resources | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                - name: reports
+                  mountPath: /reports
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: {{ .Values.tmpSizeLimit }}
+            - name: reports
+              persistentVolumeClaim:
+                claimName: {{ $name }}-reports
+---
+# The last keepReports Evidently HTML reports (see docs/MONITORING.md "Drift reports").
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-reports
+  labels:
+    {{- include "fireguard-api.driftLabels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ $d.storageClassName }}
+  resources:
+    requests:
+      storage: {{ $d.reportsStorage }}
+{{- if .Values.networkPolicy.enabled }}
+---
+# Default deny for the drift pods: no ingress; egress only to Loki, the Pushgateway and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "fireguard-api.driftLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "fireguard-api.driftSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    {{- range $target := list $d.loki $d.pushgateway }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Values.monitoring.namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $target.podLabels | nindent 14 }}
+      ports:
+        - port: {{ $target.port }}
+          protocol: TCP
+    {{- end }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.dns.namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.dns.podLabels | nindent 14 }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+{{- end }}
+{{- end }}

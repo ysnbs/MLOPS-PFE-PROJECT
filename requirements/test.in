@@ -8,3 +8,6 @@ fastapi
 httpx2  # starlette.testclient (plain httpx is deprecated there)
 python-multipart
 pydantic
+prometheus-client==0.26.0
+evidently==0.7.23  # serving.drift tests (same pins as drift.in)
+pandas<3

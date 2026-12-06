@@ -16,7 +16,9 @@ watches `main` and keeps two environments in sync with it:
 ```
 deploy/
   helm/fireguard-api/        chart: Deployment, Service, ServiceAccount, Ingress, PDB (replicas > 1),
-                             NetworkPolicy, SealedSecret (when apiKey.sealed is set); no RBAC objects
+                             NetworkPolicy, SealedSecret (when apiKey.sealed is set),
+                             ServiceMonitor + PrometheusRule (monitoring.enabled),
+                             drift CronJob + PVC + NetworkPolicy (drift.enabled); no RBAC objects
     values.yaml              safe defaults (auth off: apiKey.sealed empty)
     values-staging.yaml      image.tag (release.ps1) + apiKey.sealed (seal_secret.ps1) for staging
     values-prod.yaml         same for prod
@@ -62,6 +64,12 @@ keep 10 revisions of history.
   verified that a pod in another namespace gets "connection refused" on the Service and the pod
   IP, that the ingress still answers, and that the pod can resolve names but not reach GitHub,
   the registry or the Kubernetes API. Kubelet probes are not affected.
+- **Metrics**: `/metrics` is served on its own container port (`metrics.port`, 9090, Service
+  port `metrics`), never routed by the Ingress; with `monitoring.enabled` the NetworkPolicy also
+  admits the Prometheus pods of the `monitoring` namespace on that port only. The drift job
+  (`drift.enabled`) has its own default-deny policy: egress only to Loki (3100), the
+  Pushgateway (9091) and DNS, no ingress. Alert thresholds: `monitoring.alerts` in the values
+  files (docs/MONITORING.md "Alerts").
 - **No Kubernetes API access**: dedicated ServiceAccount, `automountServiceAccountToken: false`
   on both the ServiceAccount and the pod, and no Role/RoleBinding at all.
 - **Rollouts without 502s**: `preStop` sleeps `preStopSleepSeconds` (5 s) so Traefik drops the
@@ -70,7 +78,9 @@ keep 10 revisions of history.
 ## Image tags
 
 `fireguard-api:v<N>` where N is the MLflow registry version of `fireguard-detector`
-(`dev` = a local, unregistered model). The model is baked into the image; `/metadata`
+(`dev` = a local, unregistered model). `fireguard-drift:v<N>` (same N, built and published
+alongside when the model has a drift reference) carries that version's reference; the
+CronJob uses `drift.image.tag`, empty = `image.tag`. The model is baked into the image; `/metadata`
 reports `model_version` `N` (or `dev`). `vN` tags are immutable everywhere: the build refuses
 to rebuild one, `publish_image.ps1` refuses to overwrite one in the registry.
 

@@ -1,0 +1,161 @@
+{{- if and .Values.monitoring.enabled .Values.monitoring.alerts.enabled }}
+{{- $a := .Values.monitoring.alerts }}
+{{- $ns := printf "namespace=%q" .Release.Namespace }}
+{{- $api := printf "%s, job=%q" $ns (include "fireguard-api.fullname" .) }}
+{{- $pods := printf "%s, container=\"api\", pod=~\"%s-.*\"" $ns (include "fireguard-api.fullname" .) }}
+# FireGuard API alerts. Every threshold comes from monitoring.alerts in values(-<env>).yaml;
+# see docs/MONITORING.md "Alerts". Checked with promtool in .github/workflows/infra.yml.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "fireguard-api.fullname" . }}
+  labels:
+    {{- include "fireguard-api.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: fireguard-api.availability
+      rules:
+        - alert: FireGuardApiDown
+          expr: sum(up{ {{- $api -}} }) == 0 or absent(up{ {{- $api -}} })
+          for: {{ $a.apiDown.for }}
+          labels:
+            severity: critical
+          annotations:
+            summary: >-
+              FireGuard API in {{ .Release.Namespace }} is not answering Prometheus scrapes.
+        - alert: FireGuardReplicasUnavailable
+          expr: >-
+            kube_deployment_status_replicas_available{ {{- $ns }}, deployment="{{ include "fireguard-api.fullname" . }}"}
+            < kube_deployment_spec_replicas{ {{- $ns }}, deployment="{{ include "fireguard-api.fullname" . }}"}
+            or min(fireguard_model_ready{ {{- $api -}} }) == 0
+          for: {{ $a.replicasUnavailable.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              Fewer ready FireGuard API pods than desired, or a model that is not ready, in {{ .Release.Namespace }}.
+        - alert: FireGuardPodRestarts
+          expr: sum by (pod) (increase(kube_pod_container_status_restarts_total{ {{- $pods -}} }[{{ $a.restarts.window }}])) >= {{ $a.restarts.count }}
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              {{`FireGuard API pod {{ $labels.pod }} restarted {{ $value | humanize }} times`}} in {{ $a.restarts.window }}.
+    - name: fireguard-api.performance
+      rules:
+        - alert: FireGuardHigh5xxRatio
+          expr: >-
+            sum(rate(fireguard_http_requests_total{ {{- $api }}, status=~"5.."}[5m]))
+            / sum(rate(fireguard_http_requests_total{ {{- $api -}} }[5m])) > {{ $a.errorRatio.threshold }}
+          for: {{ $a.errorRatio.for }}
+          labels:
+            severity: critical
+          annotations:
+            summary: >-
+              {{`{{ $value | humanizePercentage }} of FireGuard API responses are 5xx`}} in {{ .Release.Namespace }}.
+        - alert: FireGuardHighLatencyP95
+          expr: >-
+            histogram_quantile(0.95, sum by (le) (rate(fireguard_http_request_duration_seconds_bucket{ {{- $api }}, route="/predict"}[5m])))
+            > {{ $a.latencyP95.seconds }}
+          for: {{ $a.latencyP95.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              {{`/predict p95 latency is {{ $value | humanizeDuration }}`}} in {{ .Release.Namespace }}.
+        - alert: FireGuardCpuNearLimit
+          expr: >-
+            sum by (pod) (rate(container_cpu_usage_seconds_total{ {{- $pods -}} }[5m]))
+            / sum by (pod) (kube_pod_container_resource_limits{ {{- $pods }}, resource="cpu"}) > {{ $a.cpuLimitRatio.threshold }}
+          for: {{ $a.cpuLimitRatio.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              {{`Pod {{ $labels.pod }} uses {{ $value | humanizePercentage }} of its CPU limit`}}.
+        - alert: FireGuardMemoryNearLimit
+          expr: >-
+            sum by (pod) (container_memory_working_set_bytes{ {{- $pods -}} })
+            / sum by (pod) (kube_pod_container_resource_limits{ {{- $pods }}, resource="memory"}) > {{ $a.memoryLimitRatio.threshold }}
+          for: {{ $a.memoryLimitRatio.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              {{`Pod {{ $labels.pod }} uses {{ $value | humanizePercentage }} of its memory limit`}}.
+    - name: fireguard-api.model
+      rules:
+        - alert: FireGuardModelVersionMismatch
+          expr: count(fireguard_model_info{ {{- $api }}, version!="{{ include "fireguard-api.modelVersion" . }}"}) > 0
+          for: {{ $a.modelVersion.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              {{`A pod serves model version {{ $labels.version }}`}} instead of {{ include "fireguard-api.modelVersion" . }} (image.tag {{ .Values.image.tag }}).
+        {{- $ratio := printf "sum(increase(fireguard_alerts_total{%s}[%s])) / sum(increase(fireguard_predictions_total{%s}[%s]))" $api $a.alertRatio.window $api $a.alertRatio.window }}
+        {{- $baseline := printf "sum(increase(fireguard_alerts_total{%s}[%s])) / sum(increase(fireguard_predictions_total{%s}[%s]))" $api $a.alertRatio.baselineWindow $api $a.alertRatio.baselineWindow }}
+        - alert: FireGuardAlertRateAnomaly
+          expr: >-
+            (
+              {{ $ratio }} > {{ $a.alertRatio.max }}
+              or ({{ $ratio }} > {{ $a.alertRatio.baselineFactor }} * {{ $baseline }} and {{ $baseline }} > 0)
+            )
+            and on() sum(increase(fireguard_predictions_total{ {{- $api -}} }[{{ $a.alertRatio.window }}])) >= {{ $a.alertRatio.minPredictions }}
+          for: {{ $a.alertRatio.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              {{`{{ $value | humanizePercentage }} of predictions raise a fire/smoke alert`}} over {{ $a.alertRatio.window }} in {{ .Release.Namespace }} (ceiling {{ $a.alertRatio.max }}, or {{ $a.alertRatio.baselineFactor }}x the {{ $a.alertRatio.baselineWindow }} baseline).
+        {{- if $a.alertsAbsent.enabled }}
+        - alert: FireGuardAlertsAbsent
+          expr: >-
+            sum(increase(fireguard_alerts_total{ {{- $api -}} }[{{ $a.alertsAbsent.window }}])) == 0
+            and on() sum(increase(fireguard_predictions_total{ {{- $api -}} }[{{ $a.alertsAbsent.window }}])) >= {{ $a.alertsAbsent.minPredictions }}
+          for: {{ $a.alertsAbsent.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              No fire/smoke alert at all in {{ $a.alertsAbsent.window }} despite traffic in {{ .Release.Namespace }} (blind model or camera?).
+        {{- end }}
+        {{- if $a.noPredictions.enabled }}
+        - alert: FireGuardNoPredictions
+          expr: sum(increase(fireguard_predictions_total{ {{- $api -}} }[{{ $a.noPredictions.window }}])) == 0
+          for: {{ $a.noPredictions.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              No prediction served in {{ $a.noPredictions.window }} in {{ .Release.Namespace }} (clients or cameras disconnected?).
+        {{- end }}
+    {{- if .Values.drift.enabled }}
+    - name: fireguard-api.drift
+      rules:
+        - alert: FireGuardDriftDetected
+          expr: max(fireguard_drift_detected{ {{- $ns -}} }) == 1
+          for: {{ $a.drift.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              Input/prediction drift in {{ .Release.Namespace }}: the share of drifted features reached drift.driftShare ({{ .Values.drift.driftShare }}); see the drift report.
+        - alert: FireGuardDriftJobStale
+          expr: time() - max(fireguard_drift_last_run_timestamp_seconds{ {{- $ns -}} }) > {{ $a.drift.staleAfterHours }} * 3600
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              No drift result newer than {{ $a.drift.staleAfterHours }}h in {{ .Release.Namespace }} (drift CronJob failing?).
+        - alert: FireGuardDriftResultMissing
+          expr: absent(fireguard_drift_last_run_timestamp_seconds{ {{- $ns -}} })
+          for: {{ $a.drift.staleAfterHours }}h
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              The drift job never reported for {{ .Release.Namespace }} (image missing, Pushgateway restarted?).
+    {{- end }}
+{{- end }}

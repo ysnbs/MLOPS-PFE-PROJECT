@@ -3,7 +3,7 @@
 ```
 data/fireguard (DVC) ─┐
                       ├─ validate_data ─ train ─ evaluate ─ gate ─► register (MLflow @candidate)
-yolo11s.pt (DVC) ─────┘                    │                  │
+yolo11s.pt (DVC) ─────┘                    │  └─ drift_reference ──┘ (reference joins the version)
                                     MLflow run          exit 1 = model rejected
 ```
 
@@ -26,7 +26,19 @@ dvc repro                           # runs only what changed
 dvc push                            # back up data/models to the remote
 ```
 
-Stage by stage: `python main.py validate-data | train | evaluate | gate | register`.
+Stage by stage: `python main.py validate-data | train | evaluate | drift-reference | gate | register`.
+
+## Drift reference stage
+
+`drift_reference` (after `train`) runs the candidate on every **val** image (never the test
+split) at `evaluation.confidence` and writes the features the API logs per prediction
+(`src/features.py`): `reports/drift_reference.csv` (DVC output) and
+`reports/drift_reference.json` (uncached out committed to Git, not a DVC metric: model and
+CSV sha256, rows, column means). One GPU pass over val (~3 100 images, a few minutes); it re-runs when the candidate, the val images,
+`evaluation.confidence`, `model.device` or the code change. `register` refuses a candidate
+whose reference was built for other weights and ships the CSV with the registered version;
+the drift job in the cluster compares production with it. See
+[MONITORING.md](MONITORING.md) "Drift workflow".
 
 Quick experiment without touching `config/config.yaml`:
 
@@ -190,6 +202,7 @@ the next full training rescans them (~1 min).
 | `GET /metadata` | model version, sha256, MLflow run, git commit, classes, alert threshold, `auth_required` |
 | `POST /predict` | multipart `file` (JPEG/PNG/WEBP/BMP, max 10 MiB / 40 MP): boxes + `alert` (any box at or above the registered `operating_threshold`). 413 too large, 415 not an image, 400 corrupt, 503 not ready |
 | `GET /dashboard` | live camera page (static, no key needed to load it; it asks for the API key) |
+| `GET /metrics` | Prometheus metrics, no key, not in the OpenAPI schema; on `FIREGUARD_METRICS_PORT` (9090 in the image and the cluster, reachable there only from Prometheus); on the API port only when the variable is unset (local `uvicorn`). Every `/predict` also logs one JSON line (logger `fireguard.predictions`, features only, no image/key/IP). See [MONITORING.md](MONITORING.md) |
 
 **Live dashboard:** open `/dashboard` (local: http://127.0.0.1:8000/dashboard;
 staging: http://staging.fireguard.localhost:8080/dashboard; prod:
@@ -205,6 +218,7 @@ CDN, served with a strict Content-Security-Policy; the key stays in
 
 Settings (env): `FIREGUARD_MODEL_DIR` (/opt/model), `FIREGUARD_CONTRACT`,
 `FIREGUARD_MAX_UPLOAD_BYTES`, `FIREGUARD_MAX_PIXELS`, `FIREGUARD_TORCH_THREADS` (2),
+`FIREGUARD_METRICS_PORT` (9090 in the image; unset: `/metrics` on the API port),
 `FIREGUARD_API_KEY` or `FIREGUARD_API_KEY_FILE` (file wins).
 
 **API key:** when a key is set, `/metadata` and `/predict` require the header
@@ -223,20 +237,24 @@ The model is **baked into the image** and the tag is the registry version:
 It runs `python main.py export-model --ref ...` (downloads the version from
 MLflow and checks the weights' sha256 against the registry tag and the model
 card), builds `fireguard-api:v<N>` (`docker build --target model`), scans it with
-Trivy, and smoke-tests it read-only (`--read-only --tmpfs /tmp`). Any failure
-deletes the tag. Version tags are immutable: rebuilding an existing `v<N>` is
+Trivy, and smoke-tests it read-only (`--read-only --tmpfs /tmp`, including `/metrics`).
+When the export carries a drift reference it also builds, scans and checks
+`fireguard-drift:v<N>` (`--target drift`: Evidently, no torch, never in the API image). Any
+failure deletes the tags. Version tags are immutable: rebuilding an existing `v<N>` is
 refused; only `dev` can be overwritten.
 
 The `base` target (no model) is what `container.yml` builds and scans on every
-push/PR; `/ready` is 503 there by design.
+push/PR; `/ready` is 503 there by design. It also builds and scans `drift-base` (the drift job
+without a reference, which must fail cleanly).
 
 ## Dependency locks
 
 | File | For | How |
 |---|---|---|
 | `requirements/serving.txt` | the Docker image (Linux, CPU torch, headless OpenCV) | `uv pip compile` with `--generate-hashes`; installed with `--require-hashes --no-deps` |
-| `requirements/test.txt` | unit tests in cloud CI (no torch) | same, `--universal` |
-| `requirements.lock` | the training venv (Windows, CUDA torch) | `pip freeze`; bump a flagged pin in place, then `pip install -r` + `pip check` |
+| `requirements/drift.txt` | the drift job image (Linux, Evidently, `pandas<3`, no torch) | same as serving.txt |
+| `requirements/test.txt` | unit tests in cloud CI (no torch; Evidently for the drift tests) | same, `--universal` |
+| `requirements.lock` | the training venv (Windows, CUDA torch; no Evidently: the drift tests that need it are skipped there and run in CI) | `pip freeze`; bump a flagged pin in place, then `pip install -r` + `pip check` |
 
 Regenerate the hashed locks with `.\scripts\lock_deps.ps1` after editing a
 `requirements/*.in` file; `tests/test_locks.py` checks they stay CPU-only and fully hashed.
@@ -258,7 +276,7 @@ Details: [infra/README.md](../infra/README.md) (Terraform, k3d, Argo CD) and
 [deploy/README.md](../deploy/README.md) (Helm chart, release, rollback).
 
 ```powershell
-.\scripts\cluster.ps1 up       # k3d cluster + registry (localhost:5005), staging/prod/argocd namespaces, Argo CD
+.\scripts\cluster.ps1 up       # k3d cluster + registry (localhost:5005), staging/prod/argocd namespaces, Argo CD, monitoring
 .\scripts\cluster.ps1 status   # nodes, namespaces, Argo CD applications
 .\scripts\cluster.ps1 down     # destroy everything (frees ~2 GB RAM; backs up the sealing key first)
 .\scripts\cluster.ps1 backup-key  # export the Sealed Secrets key to C:\mlops\sealed-secrets\ 
@@ -297,6 +315,10 @@ Argo CD UI: `kubectl port-forward svc/argocd-server -n argocd 8081:443`, then
 http://localhost:8081 (user `admin`, password from the
 `argocd_admin_password_command` Terraform output).
 
+Monitoring (Grafana, Prometheus, Alertmanager, Loki, drift job): see [MONITORING.md](MONITORING.md).
+Grafana: `kubectl -n monitoring port-forward svc/grafana 3000:80`, then http://localhost:3000
+(user `admin`, password from the `grafana_admin_password_command` Terraform output).
+
 ### Security baseline (staging and prod)
 
 | Control | Where |
@@ -304,6 +326,7 @@ http://localhost:8081 (user `admin`, password from the
 | Pods non-root (uid 10001), read-only root FS, no privilege escalation, all capabilities dropped, seccomp RuntimeDefault; namespaces enforce Pod Security `restricted` | chart `templates/deployment.yaml`, `infra/terraform/platform/namespaces.tf` |
 | Least privilege: the app's ServiceAccount mounts no token and has **no** Role/RoleBinding | chart `templates/serviceaccount.yaml`, `tests/test_deploy.py` |
 | Secrets only as SealedSecrets (strict scope: bound to name + namespace); the API key is mounted as a 0400 file, never an env var | chart `templates/sealedsecret.yaml`, `scripts/seal_secret.ps1` |
-| NetworkPolicy: default deny in and out; in only from Traefik on the HTTP port, out only DNS | chart `templates/networkpolicy.yaml` |
+| NetworkPolicy: default deny in and out; in only from Traefik on the HTTP port and from Prometheus (`monitoring`) on the metrics port, out only DNS; the drift job may only reach Loki, the Pushgateway and DNS | chart `templates/networkpolicy.yaml`, `templates/drift-cronjob.yaml` |
 | Requests/limits on every container, plus ResourceQuota + LimitRange per namespace | chart `values*.yaml`, `namespaces.tf`, Argo CD and sealed-secrets values |
-| Argo CD: built-in `default` project locked (no repos, no destinations); `fireguard` project may deploy only the 7 kinds the chart renders, only to staging/prod, no cluster-scoped resources; RBAC default `role:readonly`; a `deployer` account can only get/sync fireguard apps | `deploy/argocd/apps/project.yaml`, `infra/terraform/platform/` |
+| Argo CD: built-in `default` project locked (no repos, no destinations); `fireguard` project may deploy only the 11 kinds the chart renders, only to staging/prod, no cluster-scoped resources; RBAC default `role:readonly`; a `deployer` account can only get/sync fireguard apps | `deploy/argocd/apps/project.yaml`, `infra/terraform/platform/` |
+| Monitoring namespace enforces Pod Security `restricted` (node-exporter alone in the `privileged` namespace `node-exporter`); Alloy reads logs through the API with Roles in staging/prod only; Grafana's password is generated in-cluster | `infra/terraform/platform/monitoring.tf`, `values/` |

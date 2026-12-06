@@ -17,7 +17,11 @@ env:
   KUBECONFORM_VERSION: "v0.8.0"
   KUBECONFORM_SHA256: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883"
   KUBERNETES_VERSION: "1.35.0"  # k3s v1.35.5 in infra/k3d/cluster.yaml
-  # CRD schemas (AppProject, Application, SealedSecret), pinned to a commit of datreeio/CRDs-catalog.
+  # promtool of the Prometheus the platform runs (kube-prometheus-stack 94.5.0 -> v3.16.0).
+  PROMETHEUS_VERSION: "3.16.0"
+  PROMETHEUS_SHA256: "68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34"
+  # CRD schemas (AppProject, Application, SealedSecret, ServiceMonitor, PrometheusRule), pinned
+  # to a commit of datreeio/CRDs-catalog.
   CRD_SCHEMAS: "https://raw.githubusercontent.com/datreeio/CRDs-catalog/b50f3fbc45169a14b6d2d3f767b32fd96ef4a3fa/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 
 jobs:
@@ -53,7 +57,14 @@ jobs:
             "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
           echo "${KUBECONFORM_SHA256}  /tmp/kubeconform.tar.gz" | sha256sum -c -
           tar -xzf /tmp/kubeconform.tar.gz -C /usr/local/bin kubeconform
-      - name: helm lint, template and kubeconform (defaults, staging, prod)
+      - name: Install promtool
+        run: |
+          curl -sSfLo /tmp/prometheus.tar.gz \
+            "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
+          echo "${PROMETHEUS_SHA256}  /tmp/prometheus.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/prometheus.tar.gz -C /usr/local/bin --strip-components=1 \
+            "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
+      - name: helm lint, template and kubeconform (defaults, staging, prod, everything on)
         run: |
           chart=deploy/helm/fireguard-api
           helm lint "$chart" --strict
@@ -62,15 +73,33 @@ jobs:
             helm lint "$chart" --strict -f "$chart/values-$env.yaml"
             helm template fireguard-api "$chart" -n "$env" -f "$chart/values-$env.yaml" > "/tmp/$env.yaml"
           done
-          # The SealedSecret is validated against its CRD schema, not skipped.
+          # Every optional object: drift CronJob/PVC/NetworkPolicy and all alert rules.
+          everything=(--set drift.enabled=true --set monitoring.alerts.alertsAbsent.enabled=true
+            --set monitoring.alerts.noPredictions.enabled=true)
+          helm lint "$chart" --strict -f "$chart/values-prod.yaml" "${everything[@]}"
+          helm template fireguard-api "$chart" -n prod -f "$chart/values-prod.yaml" "${everything[@]}" > /tmp/full.yaml
+          # SealedSecret, ServiceMonitor and PrometheusRule are validated against their CRD
+          # schemas, not skipped.
           kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
             -schema-location default -schema-location "$CRD_SCHEMAS" \
-            /tmp/defaults.yaml /tmp/staging.yaml /tmp/prod.yaml
+            /tmp/defaults.yaml /tmp/staging.yaml /tmp/prod.yaml /tmp/full.yaml
       - name: chart renders no RBAC objects (the API never calls the Kubernetes API)
         run: |
-          if grep -hE '^kind: (Cluster)?Role(Binding)?$' /tmp/defaults.yaml /tmp/staging.yaml /tmp/prod.yaml; then
+          if grep -hE '^kind: (Cluster)?Role(Binding)?$' /tmp/defaults.yaml /tmp/staging.yaml /tmp/prod.yaml /tmp/full.yaml; then
             echo "::error::the chart renders RBAC objects"; exit 1
           fi
+      - name: promtool check rules (rendered PrometheusRule specs)
+        run: |
+          for env in staging prod full; do
+            yq 'select(.kind == "PrometheusRule") | .spec' "/tmp/$env.yaml" > "/tmp/rules-$env.yaml"
+            test -s "/tmp/rules-$env.yaml" || { echo "::error::no PrometheusRule rendered for $env"; exit 1; }
+            promtool check rules "/tmp/rules-$env.yaml"
+          done
+      - name: Grafana dashboards are valid JSON
+        run: |
+          for dashboard in infra/terraform/platform/dashboards/*.json; do
+            jq -e '.uid and .title and (.panels | length > 0)' "$dashboard" > /dev/null || { echo "::error::$dashboard"; exit 1; }
+          done
       - name: kubeconform Argo CD manifests
         run: |
           kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
