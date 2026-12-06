@@ -169,7 +169,7 @@ fire_detect_model/
 │   ├── ci.yml                   Tests unitaires (cloud GitHub), à chaque push/PR
 │   ├── ml-pipeline.yml          Pipeline ML sur le runner GPU : branche yassine et main
 │   ├── pr-report.yml            Poste le rapport ML à l'ouverture d'une PR
-│   ├── container.yml            Build de l'image `base` + scans Trivy
+│   ├── container.yml            Build de l'image `base` + scans Trivy (image, requirements/, requirements.lock)
 │   └── infra.yml                terraform fmt/validate, helm lint, kubeconform
 │
 └── docs/
@@ -322,7 +322,7 @@ Dans le cluster, une version de l'API se compose de :
 | push sur `yassine` | `ml-pipeline.yml` | ton PC (runner GPU) | `scripts/setup_mlops.ps1`, `dvc.yaml`, `src/pr_report.py` |
 | PR `yassine` → `main` ouverte | `pr-report.yml` | cloud | `reports/pr_report.md`, `src/pr_report.py` |
 | merge sur `main` | `ml-pipeline.yml` | ton PC | `dvc.yaml` (gate), `main.py register` |
-| push/PR sur l'image | `container.yml` | cloud | `Dockerfile`, `serving/`, `requirements/`, `.trivyignore.yaml` |
+| push/PR sur l'image ou les dépendances | `container.yml` | cloud | `Dockerfile`, `serving/`, `requirements/`, `requirements.lock`, `.trivyignore.yaml` |
 | push/PR sur l'infra | `infra.yml` | cloud | `infra/`, `deploy/` |
 | `main` change dans `deploy/` | Argo CD (pas GitHub) | cluster k3d | `deploy/argocd/apps/`, `deploy/helm/` |
 

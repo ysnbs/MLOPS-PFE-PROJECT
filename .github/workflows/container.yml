@@ -2,6 +2,8 @@ name: container
 
 # The API image: Dockerfile misconfigurations, vulnerable pinned dependencies and the base
 # image (API without a model). Images with a model are built locally by scripts/build_image.ps1.
+# Also scans requirements.lock (the training venv: scripts/setup_mlops.ps1, self-hosted runner),
+# which never goes into the image but follows the same Trivy version and ignore policy.
 on:
   push:
     paths: &paths
@@ -14,6 +16,7 @@ on:
       - src/contract.py
       - contracts/**
       - requirements/**
+      - requirements.lock
       - .trivyignore.yaml
       - .github/workflows/container.yml
   pull_request:
@@ -52,6 +55,26 @@ jobs:
           skip-setup-trivy: true
           scan-type: fs
           scan-ref: requirements/
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  scan-training-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Vulnerable pinned dependencies (requirements.lock, training venv)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_FILE_PATTERNS: pip:requirements\.lock$
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: fs
+          scan-ref: requirements.lock
           scanners: vuln
           severity: HIGH,CRITICAL
           ignore-unfixed: true

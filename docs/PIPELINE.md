@@ -236,7 +236,7 @@ push/PR; `/ready` is 503 there by design.
 |---|---|---|
 | `requirements/serving.txt` | the Docker image (Linux, CPU torch, headless OpenCV) | `uv pip compile` with `--generate-hashes`; installed with `--require-hashes --no-deps` |
 | `requirements/test.txt` | unit tests in cloud CI (no torch) | same, `--universal` |
-| `requirements.lock` | the training venv (Windows, CUDA torch) | `pip freeze` |
+| `requirements.lock` | the training venv (Windows, CUDA torch) | `pip freeze`; bump a flagged pin in place, then `pip install -r` + `pip check` |
 
 Regenerate the hashed locks with `.\scripts\lock_deps.ps1` after editing a
 `requirements/*.in` file; `tests/test_locks.py` checks they stay CPU-only and fully hashed.
@@ -246,7 +246,8 @@ deliberately (and re-run Trivy) rather than using a moving tag.
 ## Trivy policy
 
 Trivy runs on the image (`--scanners vuln`), the Dockerfile (`config`) and the
-locks (`fs`), failing on **HIGH/CRITICAL vulnerabilities that have a fix**. The
+locks (`fs`: `requirements/*.txt` and, in the `scan-training-lock` job of
+`container.yml`, the training `requirements.lock`), failing on **HIGH/CRITICAL vulnerabilities that have a fix**. The
 fix is always to bump the pin or the base digest. Only when no fix exists or the
 code path is unreachable may an entry go in `.trivyignore.yaml`, with an `id`, a
 `statement` explaining why, and an `expired_at` at most 90 days ahead.
