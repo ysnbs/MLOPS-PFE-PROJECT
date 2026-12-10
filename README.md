@@ -1,7 +1,11 @@
+
 <img width="1386" height="903" alt="Capture d&#39;écran 2026-12-01 201014" src="https://github.com/user-attachments/assets/796c21e3-b8f5-46cb-bebd-514e6e06a626" />
 
 
 https://github.com/user-attachments/assets/69576592-0527-4d7f-a46a-0cacca44da64
+
+ <img width="1917" height="1078" alt="Capture d&#39;écran 2026-12-10 162330" src="https://github.com/user-attachments/assets/2eaf2cb5-a5a3-48b2-8f7a-ed8ad9351d0b" />
+ <img width="595" height="730" alt="Capture d&#39;écran 2026-12-10 161756" src="https://github.com/user-attachments/assets/3bd2beca-053a-4c09-aa0b-29928f763d58" />
 
 
 # FireGuard
