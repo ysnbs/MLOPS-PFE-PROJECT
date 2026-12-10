@@ -1,19 +1,20 @@
 """Drift job: production prediction features (from the log store) vs the val-split reference.
 
-Run on a schedule from the `drift` image, which holds
-release.json and drift_reference.csv of exactly the served model version:
+Run on a schedule from the `drift` image, which holds release.json and drift_reference.csv of
+exactly the served model version:
 
     python -m serving.drift
 
 1. Reads /opt/model/release.json and drift_reference.csv (sha256 checked against release.json).
-2. Queries Loki for the `fireguard.predictions` log lines of the last window, keeping only
-   those of this model version (one JSON line per /predict, written by serving/metrics.py with
-   the features of src/features.py, the same code that built the reference).
+2. Queries a Loki-compatible log API (query_range) for the `fireguard.predictions` log lines of
+   the last window, keeping only those of this model version (one JSON line per /predict,
+   written by serving/metrics.py with the features of src/features.py, the same code that
+   built the reference).
 3. Fewer rows than min_rows: "insufficient data" (no drift verdict), still pushed.
 4. Otherwise Evidently's DataDriftPreset per feature; writes the HTML report (keeps the last
-   N) and pushes fireguard_drift_* metrics to the Pushgateway (scraped by Prometheus).
-Exit 0 when the job ran (drift or not); non-zero when Loki, the Pushgateway or the reference
-is unusable, so the scheduler sees a failed run.
+   N) and pushes fireguard_drift_* metrics to a Prometheus Pushgateway.
+Exit 0 when the job ran (drift or not); non-zero when the log API, the Pushgateway or the
+reference is unusable, so the scheduler sees a failed run.
 
 Settings: FIREGUARD_DRIFT_* environment variables (see DriftSettings.from_env).
 """
@@ -43,11 +44,11 @@ HttpGet = Callable[[str], dict[str, Any]]
 
 @dataclass(frozen=True)
 class DriftSettings:
-    loki_url: str = "http://localhost:3100"
+    loki_url: str = "http://localhost:3100"  # Loki-compatible log query API
     pushgateway_url: str = "http://localhost:9091"
-    # Stream selector of the API pods' logs (labels depend on the log shipper).
+    # LogQL stream selector of the API's logs (labels depend on the log shipper).
     selector: str = '{container="api"}'
-    namespace: str = "local"  # Pushgateway grouping key: one drift result per environment
+    environment: str = "local"  # Pushgateway grouping key: one drift result per environment
     window_hours: float = 24.0
     min_rows: int = 200
     drift_share: float = 0.5  # dataset drift when at least this share of features drifted
@@ -70,7 +71,7 @@ class DriftSettings:
             loki_url=get("LOKI_URL", default.loki_url).rstrip("/"),
             pushgateway_url=get("PUSHGATEWAY_URL", default.pushgateway_url).rstrip("/"),
             selector=get("SELECTOR", default.selector),
-            namespace=get("NAMESPACE", default.namespace),
+            environment=get("ENVIRONMENT", default.environment),
             window_hours=float(get("WINDOW_HOURS", default.window_hours)),
             min_rows=int(get("MIN_ROWS", default.min_rows)),
             drift_share=float(get("SHARE", default.drift_share)),
@@ -110,7 +111,7 @@ def parse_streams(
     rollout (two versions logging at once) never mixes models in one comparison.
     """
     if payload.get("status") != "success":
-        raise ValueError(f"Loki answered status {payload.get('status')!r}")
+        raise ValueError(f"The log API answered status {payload.get('status')!r}")
     rows, entries, last = [], 0, 0
     for stream in payload["data"]["result"]:
         for timestamp, line in stream["values"]:
@@ -241,7 +242,7 @@ def push_metrics(settings: DriftSettings, result: dict[str, Any], push: Callable
     push(
         settings.pushgateway_url,
         job=JOB,
-        grouping_key={"namespace": settings.namespace},
+        grouping_key={"environment": settings.environment},
         registry=registry,
         timeout=settings.timeout_seconds,
     )
@@ -269,7 +270,7 @@ def run(
     rows = fetch_rows(settings, version, columns, int(now.timestamp() * NANOSECONDS), http_get)
     result: dict[str, Any] = {
         "job": JOB,
-        "namespace": settings.namespace,
+        "environment": settings.environment,
         "model_version": version,
         "timestamp": now.timestamp(),
         "window_hours": settings.window_hours,

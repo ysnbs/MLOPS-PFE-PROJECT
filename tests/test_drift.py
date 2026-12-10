@@ -265,7 +265,7 @@ def test_insufficient_data_is_reported_not_judged(model_dir: Path, tmp_path: Pat
 
     assert result["status"] == "insufficient_data" and result["rows"] == 3
     assert push.calls[0]["job"] == drift.JOB
-    assert push.calls[0]["grouping_key"] == {"namespace": settings.namespace}
+    assert push.calls[0]["grouping_key"] == {"environment": settings.environment}
     assert push.value("fireguard_drift_insufficient_data") == 1
     assert push.value("fireguard_drift_rows") == 3
     assert push.value("fireguard_drift_info", version="7") == 1

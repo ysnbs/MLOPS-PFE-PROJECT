@@ -32,5 +32,5 @@ jobs:
           if [ -f reports/pr_report.md ]; then
             python -m src.pr_report comment --branch "${{ github.head_ref }}"
           else
-            echo "No pipeline report on this branch yet; the ml-pipeline run will post it."
+            echo "No pipeline report on this branch yet; run the ml-pipeline workflow to produce it."
           fi

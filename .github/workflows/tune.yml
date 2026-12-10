@@ -1,13 +1,11 @@
 name: tune
 
-# Optuna hyperparameter search on the self-hosted GPU runner (~8 h, see docs/PIPELINE.md).
-# Started by a push to `yassine` whose commit message contains [tune] (ml-pipeline skips
-# those pushes, so no training starts), or by hand from the Actions tab.
+# Optuna hyperparameter search (~8 h, see docs/PIPELINE.md). Manual only (Actions -> tune ->
+# Run workflow); needs a self-hosted Windows runner labelled `gpu` (scripts/setup_mlops.ps1).
 # The study is stored under C:\mlops\optuna, so a re-run resumes it. The result,
-# reports/tuning.json, is committed back to `yassine` ([skip ci]) and uploaded as an artifact.
+# reports/tuning.json, is committed back to `yassine` ([skip ci]) when started on that branch,
+# and uploaded as an artifact.
 on:
-  push:
-    branches: [yassine]
   workflow_dispatch:
     inputs:
       trials:
@@ -26,7 +24,6 @@ permissions:
 
 jobs:
   tune:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[tune]')
     runs-on: [self-hosted, windows, gpu]
     timeout-minutes: 1440
     env:

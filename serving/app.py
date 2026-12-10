@@ -45,7 +45,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 STATIC_PREFIX = "/static"
 DASHBOARD_PATH = "/dashboard"
 METRICS_PATH = "/metrics"
-# Self-hosted only (no CDN: works without egress), no inline script/style.
+# Self-hosted assets only (no CDN: works without egress), no inline script/style.
 DASHBOARD_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: mediastream:; "

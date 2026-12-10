@@ -1,10 +1,10 @@
 """Prometheus metrics of the API and the per-prediction JSON log line.
 
 Each app gets its own CollectorRegistry (no global state between apps or tests). uvicorn runs
-ONE worker per container (Dockerfile CMD; scale with more containers), so the plain in-process registry is
-exact and prometheus_client's multiprocess mode (shared files under PROMETHEUS_MULTIPROC_DIR)
-is not needed. Labels stay low-cardinality: route templates, method, status and class names
-from the model; never image data, the API key or the client address.
+ONE worker per container (Dockerfile CMD; scale with more containers), so the plain in-process
+registry is exact and prometheus_client's multiprocess mode (shared files under
+PROMETHEUS_MULTIPROC_DIR) is not needed. Labels stay low-cardinality: route templates, method,
+status and class names from the model; never image data, the API key or the client address.
 """
 
 import json
@@ -26,7 +26,8 @@ from src.features import detection_features
 
 from .schemas import Detection, Metadata
 
-# Logger of the one-JSON-line-per-prediction stream (collected by a log store, read by serving.drift).
+# Logger of the one-JSON-line-per-prediction stream (collected by a log store, read by
+# serving.drift).
 PREDICTION_LOGGER = "fireguard.predictions"
 UNMATCHED_ROUTE = "unmatched"  # 404s: one label value, whatever the path was
 # HTTP methods kept as label values; any other token (clients may send anything) is "other".

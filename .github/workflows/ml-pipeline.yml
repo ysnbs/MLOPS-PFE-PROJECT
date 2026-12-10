@@ -1,15 +1,15 @@
 name: ml-pipeline
 
-# Self-hosted GPU runner. Two flows:
-#   push to `yassine`  -> validate data, train, evaluate, quality gate; commit dvc.lock +
-#                         reports back to the branch; post the report on the open PR to
-#                         main; set the `quality-gate` status (required to merge).
-#   push to `main`     -> (after a reviewed merge) re-check the gate against the current
-#                         champion and register the model in MLflow (@candidate).
-# Never triggered by pull_request: a PR from a fork would run code on this machine.
+# Manual only (Actions -> ml-pipeline -> Run workflow): needs a self-hosted Windows runner
+# labelled `gpu` with the MLflow server and the DVC cache/remote (scripts/setup_mlops.ps1).
+# Two flows, chosen by the branch the run is started on:
+#   `yassine` -> validate data, train, evaluate, quality gate; commit dvc.lock + reports back
+#                to the branch; post the report on the open PR to main; set the
+#                `quality-gate` status.
+#   `main`    -> (after a reviewed merge) re-check the gate against the current champion and
+#                register the model in MLflow (@candidate).
+# Never triggered by push or pull_request: a PR from a fork would run code on the runner.
 on:
-  push:
-    branches: [yassine, main]
   workflow_dispatch:
 
 concurrency:
@@ -23,8 +23,6 @@ permissions:
 
 jobs:
   pipeline:
-    # A push marked [tune] starts the Optuna study (tune.yml) instead of a training run.
-    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[tune]')
     runs-on: [self-hosted, windows, gpu]
     timeout-minutes: 1440
     env:

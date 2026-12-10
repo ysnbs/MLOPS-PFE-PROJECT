@@ -76,7 +76,7 @@ ENV YOLO_CONFIG_DIR=/tmp \
     YOLO_AUTOINSTALL=False \
     YOLO_OFFLINE=True
 # /metrics on its own port, never on the API port: publishing 8000 alone never exposes it
-# (unset it to serve /metrics on the API port, see MONITORING.md).
+# (unset it to serve /metrics on the API port, see docs/MONITORING.md).
 ENV FIREGUARD_METRICS_PORT=9090
 # Only the modules the API imports (not serving/drift.py: Evidently is not in this image).
 COPY src/__init__.py src/config.py src/paths.py src/utils.py src/contract.py src/features.py src/

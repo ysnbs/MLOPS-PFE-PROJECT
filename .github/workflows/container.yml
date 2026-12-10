@@ -3,7 +3,7 @@ name: container
 # The API and drift job images: Dockerfile misconfigurations, vulnerable pinned dependencies and
 # the images without a model (targets base and drift-base). Images with a model are built
 # locally by scripts/build_image.ps1.
-# Also scans requirements.lock (the training venv: scripts/setup_mlops.ps1, self-hosted runner),
+# Also scans requirements.lock (the training venv: scripts/setup_mlops.ps1),
 # which never goes into the image but follows the same Trivy version and ignore policy.
 on:
   push:
