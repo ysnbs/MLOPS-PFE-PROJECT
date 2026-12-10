@@ -1,3 +1,9 @@
+<img width="1386" height="903" alt="Capture d&#39;écran 2026-12-01 201014" src="https://github.com/user-attachments/assets/796c21e3-b8f5-46cb-bebd-514e6e06a626" />
+
+
+https://github.com/user-attachments/assets/69576592-0527-4d7f-a46a-0cacca44da64
+
+
 # FireGuard
 
 Real-time **fire and smoke detection** from camera images. A YOLO11s object detector
