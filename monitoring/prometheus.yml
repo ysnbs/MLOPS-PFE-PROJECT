@@ -1,0 +1,11 @@
+# Scrape the FireGuard API started on the host with uvicorn (port 8000). Without
+# FIREGUARD_METRICS_PORT the API serves /metrics on its main port.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: fireguard-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8000"]

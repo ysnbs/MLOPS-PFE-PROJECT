@@ -3,6 +3,9 @@
 Production monitoring of the FireGuard API on the local k3d cluster: latency, throughput,
 errors, resources, prediction distributions, data drift and alerts.
 
+Without a cluster, the local Prometheus + Grafana stack in
+[monitoring/README.md](../monitoring/README.md) scrapes the API on this machine.
+
 | Piece | What | Where |
 |---|---|---|
 | Metrics | `GET /metrics` (Prometheus text) on the metrics port | `serving/metrics.py`, `serving/app.py` |

@@ -112,6 +112,12 @@ fire_detect_model/
 │   ├── drift.py                 Job de dérive (CronJob, image drift) : Loki → Evidently → Pushgateway
 │   └── static/                  Dashboard caméra (HTML/CSS/JS sans CDN) : webcam → /predict → boîtes + alerte
 │
+├── monitoring/                  SUPERVISION LOCALE (Docker Compose, sans cluster)
+│   ├── docker-compose.yml       Prometheus + Grafana (images épinglées par digest, ports sur 127.0.0.1)
+│   ├── prometheus.yml           Cible scrapée : l'API sur l'hôte (host.docker.internal:8000/metrics)
+│   ├── grafana/                 Datasource Prometheus (uid prometheus) + dashboard "FireGuard API"
+│   └── README.md                Lancement, liens et requêtes PromQL utiles
+│
 ├── requirements/                VERROUS DE L'IMAGE ET DE LA CI (avec hash)
 │   ├── serving.in               Dépendances de l'API (torch CPU, opencv headless…)
 │   ├── serving-overrides.txt    Retire opencv-python et nvidia-ml-py tirés par ultralytics
