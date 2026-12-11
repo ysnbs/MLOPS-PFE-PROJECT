@@ -35,7 +35,8 @@ operating threshold raises an alert. The use case, dataset and targets are descr
   optional API key; the served weights are sha256-checked and self-tested against the contract.
 - **Live dashboard**: webcam frames sent to `/predict`, boxes and alert banner drawn in the browser.
 - **Monitoring**: Prometheus metrics and one privacy-preserving JSON log line per prediction
-  (features only, no image, key or IP).
+  (features only, no image, key or IP); a one-command Prometheus + Grafana stack with a
+  ready-made dashboard (`monitoring/`).
 - **Drift detection**: the model's view of the val split is the reference; an Evidently job
   compares logged production features with it.
 - **Hardened container**: hash-locked dependencies, digest-pinned base image, non-root,
@@ -54,6 +55,7 @@ operating threshold raises an alert. The use case, dataset and targets are descr
 ├── reports/                pipeline results (metrics JSON tracked by Git/DVC)
 ├── src/                    pipeline code (data checks, train, evaluate, gates, registry, tuning…)
 ├── serving/                FastAPI app, metrics, drift job, dashboard (static/)
+├── monitoring/             local Prometheus + Grafana (Docker Compose) and the Grafana dashboard
 ├── requirements/           hash-locked dependencies for the image and CI
 ├── requirements.lock       pinned training environment (Windows, CUDA torch)
 ├── Dockerfile              API image and drift job image
@@ -68,7 +70,7 @@ Every file is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (French)
 ## Tech stack
 
 Python 3.13 · Ultralytics YOLO11 · PyTorch · DVC · MLflow · Optuna · FastAPI / uvicorn ·
-Pydantic · Prometheus client · Evidently · Docker · Trivy · GitHub Actions · pytest · ruff ·
+Pydantic · Prometheus · Grafana · Evidently · Docker · Trivy · GitHub Actions · pytest · ruff ·
 vulture.
 
 ## Quickstart (Windows, PowerShell)
@@ -127,6 +129,20 @@ curl.exe -H "X-API-Key: change-me" -F "file=@frame.jpg" http://127.0.0.1:8000/pr
 ```
 
 Endpoints and settings: [docs/PIPELINE.md](docs/PIPELINE.md#serving-api-fastapi).
+
+## Monitoring with Prometheus and Grafana
+
+With the API running on port 8000, one command starts Prometheus (scrapes `/metrics` every 5 s)
+and Grafana with the "FireGuard API" dashboard already loaded:
+
+```powershell
+docker compose -f monitoring/docker-compose.yml up -d
+```
+
+Then send some images through the dashboard and open http://localhost:3000/d/fireguard-api
+(no login): requests/s, `/predict` latency p50/p95/p99, error rate, inference time, alert rate,
+detections per class, confidence distribution and input-image brightness/contrast.
+Prometheus is at http://localhost:9090. Details: [monitoring/README.md](monitoring/README.md).
 
 ## Docker
 
@@ -204,4 +220,5 @@ pip install ruff vulture
 - [docs/USE_CASE.md](docs/USE_CASE.md): use case, dataset, frozen test set, quality targets
 - [docs/PIPELINE.md](docs/PIPELINE.md): runbook (pipeline, registry, tuning, API, image, CI)
 - [docs/MONITORING.md](docs/MONITORING.md): metrics, prediction log, drift
+- [monitoring/README.md](monitoring/README.md): local Prometheus + Grafana stack and dashboard
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): repository map and module dependencies (French)

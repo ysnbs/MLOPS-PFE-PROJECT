@@ -6,6 +6,9 @@ model's validation data. Any Prometheus-compatible scraper, log store with a
 Loki-compatible query API and Pushgateway can consume them; nothing here depends on a
 particular hosting setup.
 
+To watch these metrics live, run the local Prometheus + Grafana stack in
+[monitoring/README.md](../monitoring/README.md).
+
 | Piece | What | Where |
 |---|---|---|
 | Metrics | `GET /metrics` (Prometheus text format) | `serving/metrics.py`, `serving/app.py` |

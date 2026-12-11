@@ -1,0 +1,29 @@
+# Local monitoring for the FireGuard API: Prometheus scrapes the API running on this machine,
+# Grafana shows the provisioned "FireGuard API" dashboard. See monitoring/README.md.
+#   docker compose -f monitoring/docker-compose.yml up -d
+# Prometheus: http://localhost:9090   Grafana: http://localhost:3000 (no login, local only)
+name: fireguard-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    ports: ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    # host.docker.internal = this machine (built in on Docker Desktop, mapped here for Linux).
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+  grafana:
+    image: grafana/grafana:12.1.0@sha256:6ac590e7cabc2fbe8d7b8fc1ce9c9f0582177b334e0df9c927ebd9670469440f
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      # Anonymous admin is acceptable only because the port is bound to 127.0.0.1.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/fireguard-api.json
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning-dashboards.yml:/etc/grafana/provisioning/dashboards/fireguard.yml:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]

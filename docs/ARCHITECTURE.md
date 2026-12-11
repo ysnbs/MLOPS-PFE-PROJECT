@@ -112,6 +112,12 @@ fire_detect_model/
 │   ├── drift.py                 Job de dérive (image drift) : API de logs type Loki → Evidently → Pushgateway
 │   └── static/                  Dashboard caméra (HTML/CSS/JS sans CDN) : webcam → /predict → boîtes + alerte
 │
+├── monitoring/                  SUPERVISION LOCALE (Docker Compose, hors image)
+│   ├── docker-compose.yml       Prometheus + Grafana (images épinglées par digest, ports sur 127.0.0.1)
+│   ├── prometheus.yml           Cible scrapée : l'API sur l'hôte (host.docker.internal:8000/metrics)
+│   ├── grafana/                 Datasource Prometheus (uid prometheus) + dashboard "FireGuard API"
+│   └── README.md                Lancement, liens et requêtes PromQL utiles
+│
 ├── requirements/                VERROUS DE L'IMAGE ET DE LA CI (avec hash)
 │   ├── serving.in               Dépendances de l'API (torch CPU, opencv headless…)
 │   ├── serving-overrides.txt    Retire opencv-python et nvidia-ml-py tirés par ultralytics
@@ -331,4 +337,5 @@ a été accepté ou rejeté.
 | chercher de meilleurs hyperparamètres | `config/config.yaml` (`tuning:`) puis `main.py tune` | `reports/tuning.json`, à appliquer par un commit |
 | changer l'API | `serving/` | nouvelle image (`build_image.ps1`) |
 | ajouter une dépendance à l'image | `requirements/serving.in` puis `lock_deps.ps1` | nouveau verrou avec hash |
+| changer le dashboard Grafana | `monitoring/grafana/dashboards/fireguard-api.json` | rechargé au redémarrage de Grafana |
 | régler le job de dérive | variables `FIREGUARD_DRIFT_*` | voir [MONITORING.md](MONITORING.md#drift) |
